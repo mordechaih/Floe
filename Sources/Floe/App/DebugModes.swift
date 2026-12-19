@@ -111,13 +111,14 @@ func runPanelSnapshot(path: String, settings appSettings: AppSettings) -> Never 
     let model = LauncherModel(snapshot: .scanningNow(includeRaycast: appSettings.includeRaycastExtensions, extraAppFolders: appSettings.appSearchFolders))
     // Scratch settings, so drawing the compact layout leaves the saved one alone.
     let settings = AppSettings(defaults: UserDefaults(suiteName: "floe.snapshot") ?? .standard)
-    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: model.panelState.windowSize(in: settings.launcherLayout)), styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = NSHostingView(rootView: LauncherView(model: model, settings: settings).thawTheme(.floe))
+    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: LauncherScale.onScreen(model.panelState.windowSize(in: settings.launcherLayout))), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = LauncherScale.host(LauncherView(model: model, settings: settings))
     window.orderFrontRegardless()
-    let resizing = model.panelWindowSizes(settings: settings).sink { window.resizeKeepingTop(to: $0) }
+    let resizing = model.panelWindowSizes(settings: settings).sink { window.resizeKeepingTop(to: LauncherScale.onScreen($0)) }
     let camera = PanelCamera(window: window, folder: folder)
     model.query = "co"
     camera.snapshot("root")
+    print(LauncherScale.report(window, logical: model.panelState.windowSize(in: settings.launcherLayout)))
     settings.launcherLayout = .compact
     camera.snapshot("compact-query")
     model.query = ""
