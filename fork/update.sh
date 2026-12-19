@@ -1,0 +1,459 @@
+#!/usr/bin/env bash
+# Keeps this fork's patched Floe in step with upstream.
+#
+# When thaw-app/Floe publishes a release, this rebases the fork's patch (branch mordy/scale) onto it, builds,
+# checks that the patch still does what it should, and publishes the build to the fork's Sparkle feed, so the
+# installed app offers it as an ordinary update.
+#
+# A failure that says something about the patch (a rebase conflict, a compile error, a failing test, a launcher
+# that is not drawn enlarged, an extension that runs in the installed app but not in the new build) publishes
+# nothing: the feed gets an informational item instead, which the app shows in its update window. Any other
+# failure (the network, the keychain, GitHub) only posts a notification, and the next run tries again.
+#
+# Usage:
+#   fork/update.sh             # do nothing unless upstream has a release the feed does not offer yet
+#   fork/update.sh --rebuild   # publish the current patch again as the next fork revision of the same release
+#   fork/update.sh --dry-run   # everything but pushing, releasing and touching the feed
+#   fork/update.sh --install   # after publishing, replace /Applications/Floe.app with the build (first install)
+set -Eeuo pipefail
+
+main() {
+    cd "$(dirname "$0")/.."
+    ROOT=$PWD
+    UPSTREAM_REPO="thaw-app/Floe"
+    FORK_REPO="mordechaih/Floe"
+    BRANCH="mordy/scale"
+    SUFFIX="mordy"
+    FEED_TAG="feed"
+    FEED_URL="https://github.com/$FORK_REPO/releases/download/$FEED_TAG/appcast.xml"
+    KEY_ACCOUNT="floe-$SUFFIX"
+    EXTENSIONS=("slack-local search" "tab-archive search" "giphy search")
+    INSTALLED="/Applications/Floe.app"
+    WORK="$ROOT/.build/fork"
+    APP="$ROOT/.build/xcode/Build/Products/Release/Floe.app"
+    SHIPPED="$WORK/shipped/Floe.app"
+    export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    rebuild=0 dry=0 install=0
+    for arg in "$@"; do
+        case "$arg" in
+            --rebuild) rebuild=1 ;;
+            --dry-run) dry=1 ;;
+            --install) install=1 ;;
+            *) echo "Unknown option: $arg" >&2; exit 2 ;;
+        esac
+    done
+
+    mkdir -p "$WORK"
+    LOG="$WORK/update-$(date +%Y%m%d-%H%M%S).log"
+    STAGE="starting"
+    DETAIL=""
+    # 1 while a failure would say something about the patch, and so belongs in the feed.
+    ABOUT_PATCH=0
+    upstream_tag=""
+    upstream_build=""
+    LOCKED=0
+    trap 'on_failure' ERR
+    trap 'on_exit' EXIT
+
+    mkdir "$WORK/lock" 2>/dev/null || { DETAIL="Another run holds $WORK/lock (remove it if none is running)."; false; }
+    LOCKED=1
+    say "Log: $LOG"
+    find "$WORK" -maxdepth 1 -name "flagged-*" -mmin +1440 -delete
+
+    [[ -z "$(git status --porcelain)" ]] || { DETAIL="The checkout has uncommitted changes; commit or stash them, then run fork/update.sh."; false; }
+    [[ "$(git rev-parse --abbrev-ref HEAD)" == "$BRANCH" ]] || git checkout -q "$BRANCH"
+
+    STAGE="looking for a release"
+    upstream_tag=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
+    git fetch -q upstream --tags
+    git fetch -q origin
+    base=$(git describe --tags --abbrev=0 --exclude "*-*" "$BRANCH")
+    patch_sha=$(git rev-parse --short "$BRANCH")
+
+    # What the feed offers now is what counts as published: a release without its feed item is not.
+    feed_now=$(gh release download "$FEED_TAG" --repo "$FORK_REPO" --pattern appcast.xml --output - 2>/dev/null || true)
+    if [[ "$rebuild" -eq 0 && "$feed_now" == *"/download/$upstream_tag-$SUFFIX."* ]]; then
+        say "Up to date: the feed offers $upstream_tag."
+        exit 0
+    fi
+    FLAGGED="$WORK/flagged-$upstream_tag-$patch_sha"
+    if [[ -f "$FLAGGED" && "$rebuild" -eq 0 && "$dry" -eq 0 ]]; then
+        say "Already flagged today: $upstream_tag does not take the patch at $patch_sha ($(cat "$FLAGGED"))."
+        exit 0
+    fi
+
+    local releases tags last
+    releases=$(gh release list --repo "$FORK_REPO" --limit 200 --json tagName --jq '.[].tagName')
+    tags=$(git ls-remote --tags origin | sed 's#.*refs/tags/##')
+    last=$(printf '%s\n%s\n' "$releases" "$tags" | awk -v p="$upstream_tag-$SUFFIX." 'index($0, p) == 1 { n = substr($0, length(p) + 1) + 0; if (n > m) m = n } END { print m + 0 }')
+    revision=$((last + 1))
+    fork_tag="$upstream_tag-$SUFFIX.$revision"
+    say "Upstream $upstream_tag, patch on $base at $patch_sha → $fork_tag"
+
+    git branch -f fork-try "$BRANCH" >/dev/null
+    git checkout -q fork-try
+    if [[ "$upstream_tag" != "$base" ]]; then
+        git merge-base --is-ancestor "$base" "$upstream_tag" || {
+            DETAIL="The latest release, $upstream_tag, does not come after $base, which the patch is on."
+            false
+        }
+        STAGE="rebasing the patch onto $upstream_tag"
+        say "$STAGE"
+        if ! git rebase --onto "$upstream_tag" "$base" >>"$LOG" 2>&1; then
+            DETAIL="The patch conflicts with upstream in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            ABOUT_PATCH=1
+            false
+        fi
+    fi
+
+    upstream_build=$(awk -F'"' '/CFBundleVersion:/ { print $2; exit }' project.yml)
+    [[ "$upstream_build" =~ ^[0-9]+$ ]] || { DETAIL="project.yml has no whole-number CFBundleVersion."; false; }
+    fork_build="$upstream_build.$revision"
+
+    # The Bun this release pins, not the Mac's own: extensions are bundled and run by the copy inside the app.
+    STAGE="fetching the Bun upstream pins"
+    bun_version=$(awk -F'"' '/^VERSION=/ { print $2; exit }' .github/actions/universal-bun/universal-bun.sh)
+    [[ "$bun_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { DETAIL="Could not read the pinned Bun version from universal-bun.sh."; false; }
+    BUN="$WORK/bun-$bun_version/bun"
+    if [[ ! -x "$BUN" ]]; then
+        say "$STAGE ($bun_version)"
+        .github/actions/universal-bun/universal-bun.sh "$BUN" >>"$LOG" 2>&1 || { DETAIL="Downloading or verifying Bun $bun_version failed."; false; }
+    fi
+    [[ "$("$BUN" --version)" == "$bun_version" ]] || { DETAIL="The cached Bun is not $bun_version."; false; }
+
+    STAGE="building"
+    say "$STAGE"
+    (cd runtime && "$BUN" install --frozen-lockfile --ignore-scripts) >>"$LOG" 2>&1
+    ./scripts/build-rust.sh >>"$LOG" 2>&1
+    xcodegen generate --quiet >>"$LOG" 2>&1
+    local marker=$(wc -l <"$LOG")
+    xcodebuild -project Floe.xcodeproj -scheme Floe -configuration Release -destination 'platform=macOS,arch=arm64' \
+        -derivedDataPath .build/xcode ONLY_ACTIVE_ARCH=YES BUN_PATH="$BUN" build >>"$LOG" 2>&1 || {
+        DETAIL=$(tail -n "+$marker" "$LOG" | grep -E "\.swift:[0-9]+:[0-9]+: error:" | head -3 | cut -c1-300)
+        # A compile error in the sources is the patch's business; a package that would not download is not.
+        [[ -z "$DETAIL" ]] || ABOUT_PATCH=1
+        false
+    }
+
+    STAGE="running the tests"
+    say "$STAGE"
+    marker=$(wc -l <"$LOG")
+    swift test >>"$LOG" 2>&1 || {
+        DETAIL=$(tail -n "+$marker" "$LOG" | grep -E "recorded an issue|\.swift:[0-9]+:[0-9]+: error:" | head -4 | cut -c1-300)
+        [[ -z "$DETAIL" ]] || ABOUT_PATCH=1
+        false
+    }
+
+    STAGE="checking that the launcher is drawn enlarged"
+    say "$STAGE"
+    ABOUT_PATCH=1
+    check_hosting "$APP"
+    ABOUT_PATCH=0
+
+    STAGE="running the extensions"
+    say "$STAGE"
+    passed=()
+    local entry
+    for entry in "${EXTENSIONS[@]}"; do check_extension "$APP" $entry; done
+    [[ "${#passed[@]}" -gt 0 ]] || say "WARNING: no extension could be checked (none runs in the installed app either)."
+
+    STAGE="packaging"
+    say "$STAGE"
+    package
+
+    # What is checked from here on is the archive that ships, unpacked the way Sparkle unpacks it.
+    STAGE="checking the packaged app"
+    say "$STAGE"
+    rm -rf "$WORK/shipped" && mkdir -p "$WORK/shipped"
+    ditto -x -k "$ZIP" "$WORK/shipped"
+    ABOUT_PATCH=1
+    check_shipped
+    check_hosting "$SHIPPED"
+    [[ "${#passed[@]}" -eq 0 ]] || check_extension "$SHIPPED" ${passed[0]}
+    ABOUT_PATCH=0
+
+    # The project file and Bun's lockfile are rewritten by the build; neither belongs to the patch.
+    git checkout -q -- Floe.xcodeproj runtime/bun.lock 2>/dev/null || true
+
+    if [[ "$dry" -eq 1 ]]; then
+        git checkout -q -f "$BRANCH"
+        say "Dry run: $fork_tag ($fork_build) built and checked. Nothing pushed. Archive: $ZIP"
+        exit 0
+    fi
+
+    STAGE="publishing"
+    say "$STAGE"
+    git branch -f "$BRANCH" fork-try >/dev/null
+    git checkout -q "$BRANCH"
+    if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
+        git push -q --force-with-lease="$BRANCH:$(git rev-parse "refs/remotes/origin/$BRANCH")" origin "$BRANCH" >>"$LOG" 2>&1
+    else
+        git push -q origin "$BRANCH" >>"$LOG" 2>&1
+    fi
+    git tag -f "$fork_tag" >/dev/null
+    # Not forced: a tag that is already there under this name is somebody's published build.
+    git push -q origin "refs/tags/$fork_tag" >>"$LOG" 2>&1
+    gh release create "$fork_tag" "$ZIP" --repo "$FORK_REPO" --title "Floe $upstream_tag (scaled, revision $revision)" \
+        --notes "Upstream [$upstream_tag](https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag) with this fork's panel scale patch ($(git rev-parse --short HEAD)). Built and checked by fork/update.sh." \
+        --latest >>"$LOG" 2>&1
+    publish_feed "$WORK/appcast.xml"
+    rm -f "$WORK"/flagged-*
+    notify "Floe $upstream_tag is ready" "The patched build passed its checks. Floe will offer it as an update."
+    say "Published $fork_tag."
+
+    if [[ "$install" -eq 1 ]]; then
+        STAGE="installing"
+        say "Installing to $INSTALLED"
+        pkill -f "^$INSTALLED/Contents/MacOS/" 2>/dev/null || true
+        sleep 2
+        rm -rf "$INSTALLED"
+        ditto "$SHIPPED" "$INSTALLED"
+        open "$INSTALLED"
+    fi
+}
+
+say() {
+    printf '\033[1;36m==>\033[0m %s\n' "$*"
+    printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"
+}
+
+notify() {
+    osascript -e "display notification \"${2//\"/\'}\" with title \"${1//\"/\'}\"" >/dev/null 2>&1 || true
+}
+
+# Runs a command and ends it after a number of seconds: a keychain prompt nobody answers must not hang the job.
+within() {
+    local seconds=$1
+    shift
+    perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@"
+}
+
+# Runs a command with its output in a file, until a line matches or the seconds are up, and then ends it.
+run_for() {
+    local seconds=$1 out=$2 pattern=$3
+    shift 3
+    "$@" >"$out" 2>&1 &
+    local pid=$! waited=0
+    while kill -0 "$pid" 2>/dev/null && [[ "$waited" -lt "$seconds" ]]; do
+        if grep -qE "$pattern" "$out" 2>/dev/null; then
+            sleep 1
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
+
+# The launcher, drawn off screen by the app at $1, must be hosted by the patch and fill its enlarged window.
+check_hosting() {
+    local app=$1 folder="$WORK/snapshot" out="$WORK/snapshot.txt" verdict
+    rm -rf "$folder" && mkdir -p "$folder"
+    run_for 90 "$out" "^SNAPSHOT ask-ai-earlier" "$app/Contents/MacOS/Floe" --panel-snapshot "$folder"
+    cat "$out" >>"$LOG"
+    verdict=$(python3 - "$out" "$folder/root.png" <<'EOF'
+import re, subprocess, sys
+
+out, png = sys.argv[1], sys.argv[2]
+text = open(out, errors="replace").read()
+
+def stored_factor():
+    try:
+        value = float(subprocess.run(["defaults", "read", "org.thaw.floe", "launcherScale"], capture_output=True, text=True).stdout or 0)
+    except ValueError:
+        value = 0
+    return value if 0.75 <= value <= 2.5 else 1.25
+
+def size(name, line):
+    found = re.search(name + r"=(\d+)x(\d+)", line)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+scale = next((line for line in text.splitlines() if line.startswith("SCALE ")), None)
+if scale is None:
+    sys.exit(print("The app printed no SCALE line: the patch's report is gone from --panel-snapshot."))
+host = re.search(r"host=(\S+)", scale).group(1)
+factor = float(re.search(r"factor=([\d.]+)", scale).group(1))
+logical, window, bounds, covers = (size(name, scale) for name in ("logical", "window", "bounds", "covers"))
+problems = []
+if host != "ScaledHost":
+    problems.append(f"the launcher's content view is {host}, not the patch's ScaledHost")
+if abs(factor - stored_factor()) > 0.001:
+    problems.append(f"the app scales by {factor}, not {stored_factor()}")
+if None in (logical, window, bounds, covers):
+    problems.append("a size is missing from the SCALE line")
+else:
+    wanted = (round(logical[0] * factor), round(logical[1] * factor))
+    if any(abs(a - b) > 1 for a, b in zip(window, wanted)):
+        problems.append(f"the window is {window[0]}x{window[1]}, not {wanted[0]}x{wanted[1]}")
+    if any(abs(a - b) > 1 for a, b in zip(covers, window)):
+        problems.append(f"the launcher covers {covers[0]}x{covers[1]} of a {window[0]}x{window[1]} window")
+    if any(abs(a * factor - b) > 2 for a, b in zip(bounds, window)):
+        problems.append(f"the content is laid out at {bounds[0]}x{bounds[1]}, which is not the window over {factor}")
+    root = re.search(r"^SNAPSHOT root (\d+)x(\d+)", text, re.M)
+    if not root or (int(root.group(1)), int(root.group(2))) != window:
+        problems.append("the root snapshot was not taken at the window's size")
+    pixels = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", png], capture_output=True, text=True).stdout
+    drawn = [int(n) for n in re.findall(r"pixel(?:Width|Height): (\d+)", pixels)]
+    if len(drawn) != 2 or not any(abs(drawn[0] - window[0] * k) <= 2 and abs(drawn[1] - window[1] * k) <= 2 for k in (1, 2, 3)):
+        problems.append(f"the picture of the launcher is {drawn}, not the window's size")
+print("; ".join(problems))
+EOF
+)
+    if [[ -n "$verdict" ]]; then
+        DETAIL="In $(basename "$(dirname "$app")")/Floe.app: $verdict."
+        false
+    fi
+}
+
+# Does the extension command render in the app at $1?
+extension_renders() {
+    local out="$WORK/selftest-$2.txt"
+    run_for 60 "$out" "^SELFTEST (OK|FAILURE|FAIL)" "$1/Contents/MacOS/Floe" --selftest "$2" "$3"
+    cat "$out" >>"$LOG"
+    grep -q "^SELFTEST OK" "$out"
+}
+
+# An extension that renders in the installed app must render in the new one. One that fails in both says
+# nothing about the build (it is not installed, or needs the network or a permission this run lacks), so it is skipped.
+check_extension() {
+    local app=$1 name=$2 command=$3
+    # Twice: the first run after a build bundles the command anew, and can be slow enough to be called unresponsive.
+    if extension_renders "$app" "$name" "$command" || extension_renders "$app" "$name" "$command"; then
+        passed+=("$name $command")
+        return 0
+    fi
+    local reason
+    reason=$(grep -E "^SELFTEST (FAILURE|FAIL)|^Error" "$WORK/selftest-$name.txt" | head -1 | cut -c1-200)
+    if [[ -d "$INSTALLED" ]] && ! extension_renders "$INSTALLED" "$name" "$command"; then
+        say "Skipped $name: it does not render in the installed app either."
+        return 0
+    fi
+    DETAIL="Extension $name ($command) renders in the installed app but not in the new build: $reason"
+    ABOUT_PATCH=1
+    false
+}
+
+# Points the build at the fork's feed, numbers it, signs it and writes the feed that offers it.
+package() {
+    local plist="$APP/Contents/Info.plist" tools public identity signature
+    tools=$(dirname "$(find .build/artifacts .build/xcode/SourcePackages/artifacts -path "*Sparkle/bin/sign_update" 2>/dev/null | head -1)")
+    [[ -x "$tools/sign_update" ]] || { DETAIL="Sparkle's sign_update tool was not found under .build."; false; }
+    public=$(within 60 "$tools/generate_keys" --account "$KEY_ACCOUNT" -p 2>>"$LOG") || {
+        DETAIL="Could not read the Sparkle key for account $KEY_ACCOUNT from the keychain."
+        false
+    }
+    PUBLIC_KEY=$public
+    /usr/libexec/PlistBuddy -c "Set :SUFeedURL $FEED_URL" -c "Set :SUPublicEDKey $public" -c "Set :CFBundleVersion $fork_build" "$plist"
+
+    identity="${FLOE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ && !/CSSMERR/ && !found { print $2; found = 1 }')}"
+    [[ -n "$identity" ]] || { DETAIL="No Apple Development certificate in the keychain to sign with."; false; }
+    within 300 codesign --force --deep --preserve-metadata=entitlements --sign "$identity" "$APP" >>"$LOG" 2>&1 || {
+        DETAIL="codesign could not sign the app (is the keychain unlocked?)."
+        false
+    }
+
+    ZIP="$WORK/Floe-$fork_tag.zip"
+    rm -f "$ZIP"
+    ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+    signature=$(within 60 "$tools/sign_update" --account "$KEY_ACCOUNT" "$ZIP" 2>>"$LOG") || {
+        DETAIL="sign_update could not sign the archive (is the keychain unlocked?)."
+        false
+    }
+    [[ "$signature" == *"sparkle:edSignature"* ]] || { DETAIL="sign_update printed no signature."; false; }
+
+    cat >"$WORK/appcast.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Floe ($FORK_REPO)</title>
+    <item>
+      <title>$upstream_tag</title>
+      <pubDate>$(date -R)</pubDate>
+      <sparkle:version>$fork_build</sparkle:version>
+      <sparkle:shortVersionString>$upstream_tag</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$plist")</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/$FORK_REPO/releases/download/$fork_tag/$(basename "$ZIP")" $signature type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
+EOF
+}
+
+# The unpacked archive is signed, numbered and pointed at the fork's feed, and carries the Bun it was built with.
+check_shipped() {
+    local plist="$SHIPPED/Contents/Info.plist" key value
+    codesign --verify --deep --strict "$SHIPPED" >>"$LOG" 2>&1 || { DETAIL="The packaged app's signature does not verify."; false; }
+    for key in "SUFeedURL=$FEED_URL" "SUPublicEDKey=$PUBLIC_KEY" "CFBundleVersion=$fork_build"; do
+        value=$(/usr/libexec/PlistBuddy -c "Print :${key%%=*}" "$plist")
+        [[ "$value" == "${key#*=}" ]] || { DETAIL="The packaged app's ${key%%=*} is $value."; false; }
+    done
+    [[ "$("$SHIPPED/Contents/Resources/runtime/bin/bun" --version)" == "$bun_version" ]] || { DETAIL="The packaged app does not carry Bun $bun_version."; false; }
+}
+
+publish_feed() {
+    gh release view "$FEED_TAG" --repo "$FORK_REPO" >/dev/null 2>&1 ||
+        gh release create "$FEED_TAG" --repo "$FORK_REPO" --prerelease --latest=false --title "Update feed" \
+            --notes "appcast.xml here is the Sparkle feed this fork's builds read. Written by fork/update.sh." >>"$LOG" 2>&1
+    gh release upload "$FEED_TAG" "$1" --repo "$FORK_REPO" --clobber >>"$LOG" 2>&1
+}
+
+on_exit() {
+    [[ "${LOCKED:-0}" -eq 0 ]] || rmdir "$WORK/lock" 2>/dev/null || true
+}
+
+# Something failed: leave the checkout as it was, and say so where it will be seen.
+on_failure() {
+    trap - ERR
+    set +e
+    local detail="${DETAIL:-See $LOG}"
+    # Without the lock the checkout is another run's, and is left alone.
+    if [[ "$LOCKED" -eq 1 ]]; then
+        git rebase --abort >/dev/null 2>&1
+        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "fork-try" ]]; then
+            git checkout -q -f "$BRANCH"
+        else
+            git checkout -q -- Floe.xcodeproj runtime/bun.lock 2>/dev/null
+        fi
+    fi
+    say "FAILED while $STAGE: $detail"
+    if [[ "$ABOUT_PATCH" -eq 1 ]]; then
+        notify "Floe ${upstream_tag:-update}: the size patch failed" "It failed while $STAGE. You stay on the build you have."
+    else
+        notify "Floe's update job could not finish" "It stopped while $STAGE and will try again. $detail"
+    fi
+    if [[ "$ABOUT_PATCH" -eq 1 && "$dry" -eq 0 && -n "$upstream_tag" ]]; then
+        local build="$upstream_build"
+        [[ "$build" =~ ^[0-9]+$ ]] || build=$(git show "$upstream_tag:project.yml" 2>/dev/null | awk -F'"' '/CFBundleVersion:/ { print $2; exit }')
+        if [[ "$build" =~ ^[0-9]+$ ]]; then
+            cat >"$WORK/appcast-flag.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Floe ($FORK_REPO)</title>
+    <item>
+      <title>$upstream_tag is out, but the size patch failed</title>
+      <pubDate>$(date -R)</pubDate>
+      <sparkle:version>$build</sparkle:version>
+      <sparkle:shortVersionString>$upstream_tag (not built)</sparkle:shortVersionString>
+      <sparkle:informationalUpdate/>
+      <link>https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag</link>
+      <description><![CDATA[
+        <h3>Floe $upstream_tag was released, but this fork's patched build was held back.</h3>
+        <p>It failed while <b>$STAGE</b>.</p>
+        <p>$(printf '%s' "$detail" | sed 's/&/\&amp;/g; s/</\&lt;/g')</p>
+        <p>You are still on the last build that passed. Fix the patch on branch $BRANCH, then run <code>fork/update.sh</code>.</p>
+      ]]></description>
+    </item>
+  </channel>
+</rss>
+EOF
+            publish_feed "$WORK/appcast-flag.xml" && printf '%s' "$STAGE" >"$FLAGGED"
+        fi
+    fi
+    exit 1
+}
+
+main "$@"
