@@ -451,8 +451,10 @@ publish_feed() {
 # A fix Claude proposed for this release, once its pull request is merged, becomes the patch. Merging is the approval:
 # only the fork's owner can, and the commits taken are the ones the pull request showed.
 adopt_fix() {
-    local head="autofix/$upstream_tag" merged oid number
-    merged=$(gh pr list --repo "$FORK_REPO" --head "$head" --base "autofix-base/$upstream_tag" --state merged \
+    local head merged oid number
+    # The release's commit is in the name, so a pull request for another release of the same name is not this one's.
+    head="autofix/$upstream_tag-$(git rev-parse --short=8 "$upstream_tag^{commit}")"
+    merged=$(gh pr list --repo "$FORK_REPO" --head "$head" --base "${head/autofix/autofix-base}" --state merged \
         --json headRefOid,number --jq '.[0] | select(. != null) | "\(.headRefOid) \(.number)"' 2>/dev/null || true)
     [[ -n "$merged" ]] || return 0
     oid=${merged%% *} number=${merged##* }
@@ -471,7 +473,9 @@ adopt_fix() {
 autofix() {
     AUTOFIX_NOTE="No automatic fix was tried."
     [[ "${FORK_AUTOFIX:-$follow}" == "1" && "$rebuild" -eq 0 ]] || return 0
-    local head="autofix/$upstream_tag" base_branch="autofix-base/$upstream_tag" tree="$AUTOFIX_TREE" claude token report existing
+    local head base_branch tree="$AUTOFIX_TREE" claude token report existing
+    head="autofix/$upstream_tag-$(git rev-parse --short=8 "$upstream_tag^{commit}")"
+    base_branch="${head/autofix/autofix-base}"
     existing=$(gh pr list --repo "$FORK_REPO" --head "$head" --state all --json url,state --jq '.[0] | select(. != null) | "\(.url) (\(.state | ascii_downcase))"' 2>/dev/null)
     if [[ -n "$existing" ]]; then
         AUTOFIX_NOTE="An automatic fix for this release was already proposed: $existing. One is tried per release; fix the patch by hand from here."
