@@ -55,11 +55,15 @@ main() {
     ABOUT_PATCH=0
     upstream_tag=""
     upstream_build=""
+    feed_now=""
     LOCKED=0
     trap 'on_failure' ERR
     trap 'on_exit' EXIT
 
-    mkdir "$WORK/lock" 2>/dev/null || { DETAIL="Another run holds $WORK/lock (remove it if none is running)."; false; }
+    # One lock for every checkout: two builds at once slow each other enough to make the extension checks time out.
+    LOCK="$HOME/.floe-fork/update.lock"
+    mkdir -p "$HOME/.floe-fork"
+    mkdir "$LOCK" 2>/dev/null || { DETAIL="Another run holds $LOCK (remove it if none is running)."; false; }
     LOCKED=1
     say "Log: $LOG"
     find "$WORK" -maxdepth 1 -name "flagged-*" -mmin +1440 -delete
@@ -341,7 +345,8 @@ check_extension() {
         return 0
     fi
     DETAIL="Extension $name ($command) renders in the installed app but not in the new build: $reason"
-    ABOUT_PATCH=1
+    # Floe calls a command unresponsive after 8 seconds without an answer, which a busy Mac can cause by itself.
+    [[ "$reason" == *"kind=unresponsive"* ]] || ABOUT_PATCH=1
     false
 }
 
@@ -411,7 +416,7 @@ publish_feed() {
 }
 
 on_exit() {
-    [[ "${LOCKED:-0}" -eq 0 ]] || rmdir "$WORK/lock" 2>/dev/null || true
+    [[ "${LOCKED:-0}" -eq 0 ]] || rmdir "$LOCK" 2>/dev/null || true
 }
 
 # Something failed: leave the checkout as it was, and say so where it will be seen.
@@ -435,9 +440,11 @@ on_failure() {
         notify "Floe's update job could not finish" "It stopped while $STAGE and will try again. $detail"
     fi
     if [[ "$ABOUT_PATCH" -eq 1 && "$dry" -eq 0 && -n "$upstream_tag" ]]; then
-        local build="$upstream_build"
+        local build="$upstream_build" offered
         [[ "$build" =~ ^[0-9]+$ ]] || build=$(git show "$upstream_tag:project.yml" 2>/dev/null | awk -F'"' '/CFBundleVersion:/ { print $2; exit }')
-        if [[ "$build" =~ ^[0-9]+$ ]]; then
+        # The feed keeps a build of this same release that passed: a failed rebuild of it is not news to the app.
+        offered=$(printf '%s' "${feed_now:-}" | sed -n 's/.*<sparkle:version>\([0-9]*\).*/\1/p' | head -1)
+        if [[ "$build" =~ ^[0-9]+$ && "$build" -gt "${offered:-0}" ]]; then
             cat >"$WORK/appcast-flag.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
