@@ -10,8 +10,8 @@ import ThawUI
 
 /// Fork patch: draws the launcher panel larger than upstream lays it out.
 ///
-/// The launcher's views keep upstream's sizes. The window is made `factor` times as large and the hosting view's
-/// coordinates are stretched to fill it, so text, rows and spacing all grow together and no view has to know.
+/// The launcher's views keep upstream's sizes. The window is made `factor` times as large and the hosted view is
+/// scaled up to fill it, so text, rows and spacing all grow together and no view has to know.
 /// `defaults write org.thaw.floe launcherScale -float 1.4` changes the factor; it is read once at launch.
 enum LauncherScale {
     static let defaultFactor: CGFloat = 1.25
@@ -38,34 +38,56 @@ enum LauncherScale {
 
     /// The window's content view: `rootView` in Floe's theme, laid out at upstream's size and drawn `factor` times as large.
     static func host<Content: View>(_ rootView: Content, factor: CGFloat = factor) -> NSView {
-        ScaledHost(content: NSHostingView(rootView: rootView.thawTheme(.floe)), factor: factor)
+        let host = ScaledHost(factor: factor)
+        let hosting = NSHostingView(rootView: ScaledRoot(content: rootView, factor: factor, host: host).thawTheme(.floe))
+        // The window's size is the launcher's to set; the hosted view fills whatever it is given.
+        hosting.sizingOptions = []
+        host.embed(hosting)
+        return host
     }
 
     /// How a window's content is hosted, in one line `--panel-snapshot` prints for fork/update.sh to check:
-    /// the content view's class, the size the launcher asked for, the window's size, the content view's
-    /// coordinate space, and how much of the window the hosted view covers.
-    static func report(_ window: NSWindow, logical: NSSize, factor: CGFloat = factor) -> String {
+    /// the content view's class, the size the launcher asked for, the window's size, the size the launcher
+    /// was laid out at before scaling (`bounds`), and how much of the window the hosted view covers.
+    static func report(_ window: NSWindow, logical: NSSize) -> String {
         func text(_ size: NSSize) -> String { "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))" }
-        let host = window.contentView
-        let hosted = host?.subviews.first
-        let covers = hosted.map { $0.convert($0.bounds, to: nil).size } ?? .zero
-        let name = host.map { String(describing: type(of: $0)) } ?? "none"
-        return "SCALE host=\(name) factor=\(factor) logical=\(text(logical)) window=\(text(window.frame.size)) "
-            + "bounds=\(text(host?.bounds.size ?? .zero)) covers=\(text(covers))"
+        let host = window.contentView as? ScaledHost
+        let name = window.contentView.map { String(describing: type(of: $0)) } ?? "none"
+        let covers = host?.subviews.first?.frame.size ?? .zero
+        return "SCALE host=\(name) factor=\(host?.factor ?? 0) logical=\(text(logical)) window=\(text(window.frame.size)) "
+            + "bounds=\(text(host?.laidOut ?? .zero)) covers=\(text(covers))"
     }
 }
 
-/// Fills its window and gives its one subview a coordinate space `factor` times smaller than its frame.
-final class ScaledHost: NSView {
-    private let content: NSView
-    private let factor: CGFloat
+/// Lays the launcher out in a space `factor` times smaller than the window and scales it up to fill it. The scale is
+/// SwiftUI's own, so clicks and hovers land on the control drawn under the pointer.
+private struct ScaledRoot<Content: View>: View {
+    let content: Content
+    let factor: CGFloat
+    weak var host: ScaledHost?
 
-    init(content: NSView, factor: CGFloat) {
-        self.content = content
+    var body: some View {
+        GeometryReader { proxy in
+            let logical = CGSize(width: proxy.size.width / factor, height: proxy.size.height / factor)
+            content
+                .frame(width: logical.width, height: logical.height)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { host?.laidOut = $0 }
+                .scaleEffect(factor, anchor: .topLeading)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+    }
+}
+
+/// Fills its window with the hosted launcher, and remembers the size the launcher was laid out at.
+final class ScaledHost: NSView {
+    let factor: CGFloat
+    /// The size SwiftUI gave the launcher before scaling it: the window's size over the factor when the patch works.
+    var laidOut = CGSize.zero
+
+    init(factor: CGFloat) {
         self.factor = factor
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        addSubview(content)
     }
 
     @available(*, unavailable)
@@ -73,15 +95,9 @@ final class ScaledHost: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func layout() {
-        super.layout()
-        let logical = NSSize(width: frame.width / factor, height: frame.height / factor)
-        if bounds.size != logical { setBoundsSize(logical) }
-        if content.frame != bounds { content.frame = bounds }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
+    func embed(_ content: NSView) {
+        content.frame = bounds
+        content.autoresizingMask = [.width, .height]
+        addSubview(content)
     }
 }
