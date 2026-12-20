@@ -501,8 +501,10 @@ Your job: leave this checkout's current branch ($head) as $upstream_tag plus the
 
 1. Read fork/README.md and the patch's commits (git log $base..HEAD) so you know what the patch is for.
 2. Run: git rebase --onto $upstream_tag $base
-   Resolve any conflict so that upstream's change is kept and the patch still does what it is for.
-3. Before the first build run ./scripts/build-rust.sh, and in runtime/ run: bun install --frozen-lockfile --ignore-scripts
+   Resolve any conflict so that upstream's change is kept as upstream wrote it and the patch still does what it
+   is for: add the patch to upstream's new code, do not put upstream's old code back.
+3. Before the first build run ./scripts/build-rust.sh. Leave runtime/ and its packages alone: the update job
+   installs them itself, with the Bun this release pins.
 4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*) say what the patch must
    keep doing: fix the code so they pass. Change one of them only where upstream renamed or moved what it reads.
    Do not disable, delete or weaken a test, upstream's or the fork's.
@@ -524,7 +526,7 @@ EOF
         within 5400 "$claude" -p "$(cat "$WORK/autofix-prompt.md")" --permission-mode dontAsk --strict-mcp-config \
             --disable-slash-commands --no-session-persistence --max-budget-usd 25 \
             --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(git *)" "Bash(swift build)" "Bash(swift build *)" \
-            "Bash(swift test)" "Bash(swift test *)" "Bash(./scripts/build-rust.sh)" "Bash(bun install *)" \
+            "Bash(swift test)" "Bash(swift test *)" "Bash(./scripts/build-rust.sh)" \
             --disallowedTools "Bash(git push *)" "Bash(git remote *)" "Bash(git config *)" "WebFetch" "WebSearch"
     ) >"$WORK/autofix-report.txt" 2>>"$LOG"
     report=$(tail -c 5000 "$WORK/autofix-report.txt")
