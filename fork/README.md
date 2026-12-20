@@ -1,7 +1,7 @@
 # This fork
 
-[thaw-app/Floe](https://github.com/thaw-app/Floe) with two changes: the launcher panel is drawn 1.25 times as large,
-and every list row's icon is the size of the root list's.
+[thaw-app/Floe](https://github.com/thaw-app/Floe) with three changes: the launcher panel is drawn 1.25 times as large,
+every list row's icon is the size of the root list's, and an update that is waiting shows as a button in the launcher.
 Builds are published to this fork's own Sparkle feed, so the installed app updates itself as usual.
 
 ## The patch
@@ -31,20 +31,44 @@ Upstream draws a rounded tile behind every icon. In an extension's list a pictur
 extension's stack of faces) is drawn without it here, since the tile shows through wherever the picture is clear.
 Symbols, tinted images and emoji keep the tile; `ListRow.isPicture` decides.
 
+### Update button
+
+Upstream announces an update only by renaming an item in the status menu, and with automatic downloads on Sparkle
+installs it when Floe quits, which a launcher rarely does. Here the root list's bottom bar shows a button next to
+the gear, "Update to 0.8.0-mordy.1…", while an update waits:
+
+- downloaded already (automatic downloads on): a click installs it and relaunches Floe, with no window;
+- found but not downloaded, or a note from the feed that a release was held back: a click opens Sparkle's window.
+
+The code is `Sources/Floe/App/UpdateNotice.swift`, and one line in `RootView` in `Launcher/Views.swift` puts the
+button in the bar. While a downloaded update waits, Sparkle looks for no newer one; the next check after the
+relaunch finds it. The button has no key of its own.
+
 ## Updates
 
 `fork/update.sh` does the work; its header lists the options. When upstream publishes a release it rebases the
 patch onto it, builds with the Bun that release pins, and publishes only if all of this passes:
 
 - Floe's test suite, with the fork's own tests: a click on a button in the far corner of the enlarged panel, a
-  scan that fails if any code makes, sizes or places the launcher panel without the scale, and one that fails if a
-  list row's icon is back at upstream's size;
+  scan that fails if any code makes, sizes or places the launcher panel without the scale, one that fails if a
+  list row's icon is back at upstream's size, and one that fails if the update button is gone from the bottom bar;
 - the launcher, drawn off screen, is hosted by the patch and fills its enlarged window;
 - the three extensions in `EXTENSIONS` render (one that also fails in the installed app is skipped);
 - the same launcher and extension checks again on the signed archive, unpacked.
 
 A failure that is about the patch puts an informational item in the feed, which the app shows in its update window,
-and nothing is installed. Any other failure (network, keychain, GitHub) posts a notification and is tried again.
+and nothing is installed. Any other failure (network, keychain, GitHub) is logged and tried again.
+
+### Notifications
+
+The unattended job posts a notification (it appears as Script Editor's) only when something waits for you:
+
+- a fix is proposed and needs your approval;
+- the patch failed and no fix was proposed, once a day until it is dealt with;
+- four runs in a row, a day's worth, could not finish for some other reason.
+
+A published build posts none: the app offers it with the update button. A run by hand posts none either. All of it
+is in the logs listed under "Where things are".
 
 ### When an update breaks
 

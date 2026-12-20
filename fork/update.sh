@@ -8,7 +8,11 @@
 # A failure that says something about the patch (a rebase conflict, a compile error, a failing test, a launcher
 # that is not drawn enlarged, an extension that runs in the installed app but not in the new build) publishes
 # nothing: the feed gets an informational item instead, which the app shows in its update window. Any other
-# failure (the network, the keychain, GitHub) only posts a notification, and the next run tries again.
+# failure (the network, the keychain, GitHub) is only logged, and the next run tries again.
+#
+# The unattended run posts a notification only when something waits for you: a fix to approve, a patch that failed
+# with no fix proposed, or $STREAK_LIMIT runs in a row that could not finish. Everything else, a published build
+# included, goes to the log; the app itself offers a published build. A run by hand posts none.
 #
 # After a failure about the patch, the unattended run also has Claude try a fix, in a checkout of its own, and opens
 # a pull request on the fork with the result. Nothing is built from it until that pull request is merged: the next
@@ -58,6 +62,9 @@ main() {
     done
 
     mkdir -p "$WORK"
+    # How many runs in a row stopped for a reason that is not about the patch, and how many it takes to say so.
+    STREAK="$WORK/failures-in-a-row"
+    STREAK_LIMIT=4
     LOG="$WORK/update-$(date +%Y%m%d-%H%M%S).log"
     STAGE="starting"
     DETAIL=""
@@ -120,11 +127,13 @@ main() {
     feed_now=$(gh release download "$FEED_TAG" --repo "$FORK_REPO" --pattern appcast.xml --output - 2>/dev/null || true)
     if [[ "$rebuild" -eq 0 && "$feed_now" == *"/download/$upstream_tag-$SUFFIX."* ]]; then
         say "Up to date: the feed offers $upstream_tag."
+        rm -f "$STREAK"
         exit 0
     fi
     FLAGGED="$WORK/flagged-$upstream_tag-$patch_sha"
     if [[ -f "$FLAGGED" && "$rebuild" -eq 0 && "$dry" -eq 0 ]]; then
         say "Already flagged today: $upstream_tag does not take the patch at $patch_sha ($(cat "$FLAGGED"))."
+        rm -f "$STREAK"
         exit 0
     fi
 
@@ -241,8 +250,8 @@ main() {
         --notes "Upstream [$upstream_tag](https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag) with this fork's panel scale patch ($(git rev-parse --short HEAD)). Built and checked by fork/update.sh." \
         --latest >>"$LOG" 2>&1
     publish_feed "$WORK/appcast.xml"
-    rm -f "$WORK"/flagged-*
-    notify "Floe $upstream_tag is ready" "The patched build passed its checks. Floe will offer it as an update."
+    rm -f "$WORK"/flagged-* "$STREAK"
+    # No notification: Floe offers the build itself, in the launcher's bottom bar.
     say "Published $fork_tag."
 
     if [[ "$install" -eq 1 ]]; then
@@ -261,7 +270,9 @@ say() {
     printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"
 }
 
+# Only the unattended run notifies, and only about what waits for the person; see the header.
 notify() {
+    [[ "$follow" -eq 1 ]] || return 0
     osascript -e "display notification \"${2//\"/\'}\" with title \"${1//\"/\'}\"" >/dev/null 2>&1 || true
 }
 
@@ -509,7 +520,7 @@ Your job: leave this checkout's current branch ($head) as $upstream_tag plus the
    is for: add the patch to upstream's new code, do not put upstream's old code back.
 3. Before the first build run ./scripts/build-rust.sh. Leave runtime/ and its packages alone: the update job
    installs them itself, with the Bun this release pins.
-4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*) say what the patch must
+4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*, UpdateNotice*) say what the patch must
    keep doing: fix the code so they pass. Change one of them only where upstream renamed or moved what it reads.
    Do not disable, delete or weaken a test, upstream's or the fork's.
 5. Commit each fix with git commit -s, as its own commit after the patch's commits or folded into the commit it
@@ -554,7 +565,7 @@ EOF
         git worktree remove --force "$tree" >/dev/null 2>&1
         return 0
     fi
-    if (cd "$tree" && swift test --filter "LauncherScale|RowIconSize" >>"$LOG" 2>&1); then
+    if (cd "$tree" && swift test --filter "LauncherScale|RowIconSize|UpdateNotice" >>"$LOG" 2>&1); then
         guards="pass"
     else
         guards="FAIL"
@@ -623,14 +634,19 @@ on_failure() {
         fi
     fi
     say "FAILED while $STAGE: $detail"
-    if [[ "$ABOUT_PATCH" -eq 1 ]]; then
-        notify "Floe ${upstream_tag:-update}: the size patch failed" "It failed while $STAGE. You stay on the build you have."
-    else
-        notify "Floe's update job could not finish" "It stopped while $STAGE and will try again. $detail"
+    if [[ "$ABOUT_PATCH" -eq 0 ]]; then
+        # Tried again by the next run, so one failure is not news. Several in a row need somebody.
+        local streak=$(($(cat "$STREAK" 2>/dev/null || echo 0) + 1))
+        echo "$streak" >"$STREAK"
+        if [[ "$streak" -eq "$STREAK_LIMIT" ]]; then
+            notify "Floe's update job keeps failing" "$streak runs in a row could not finish, the last while $STAGE. $detail"
+        fi
     fi
     if [[ "$ABOUT_PATCH" -eq 1 && "$dry" -eq 0 && -n "$upstream_tag" ]]; then
         autofix "$detail"
         say "$AUTOFIX_NOTE"
+        # A proposed fix has posted its own notification.
+        [[ -n "$AUTOFIX_URL" ]] || notify "Floe $upstream_tag: the patch needs you" "It failed while $STAGE. $AUTOFIX_NOTE"
         local build="$upstream_build" offered
         [[ "$build" =~ ^[0-9]+$ ]] || build=$(git show "$upstream_tag:project.yml" 2>/dev/null | awk -F'"' '/CFBundleVersion:/ { print $2; exit }')
         # The feed keeps a build of this same release that passed: a failed rebuild of it is not news to the app.
