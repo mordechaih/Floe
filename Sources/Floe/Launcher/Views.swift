@@ -202,6 +202,7 @@ struct RootView: View {
     private func bottomBar(results: [RootResult]) -> some View {
         PanelBottomBar {
             OpenSettingsButton(model: model)
+            UpdateNoticeButton(model: model)
 
             Spacer(minLength: 0)
 
