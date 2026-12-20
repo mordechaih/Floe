@@ -6,7 +6,7 @@ Builds are published to this fork's own Sparkle feed, so the installed app updat
 
 ## The patch
 
-Branch `mordy/scale` is the latest upstream release plus a few commits. The code is in
+Branch `mordy/patch` is the latest upstream release plus a few commits. The code is in
 `Sources/Floe/Launcher/LauncherScale.swift`; the launcher's window and its off-screen snapshot go through it.
 `LauncherPanel` also reports a denser screen, so text is drawn for the size it is shown at and stays sharp.
 
@@ -80,7 +80,7 @@ there only so the pull request shows the whole patch). The notification and the 
 
 - **Merge the pull request to approve.** The next run takes its commits as the patch, builds and runs every check,
   and publishes only if they pass. Run `fork/update.sh` in the job's checkout to not wait for it.
-- **Close it to reject,** and fix the patch by hand on `mordy/scale`.
+- **Close it to reject,** and fix the patch by hand on `mordy/patch`.
 
 One fix is tried per release. Claude signs in with a token from `claude setup-token`, kept in the login keychain:
 
@@ -104,7 +104,7 @@ The feed is `appcast.xml` on the `feed` release. Builds are releases named `<ups
 | Its output | `~/Library/Logs/floe-fork-update.log`, and `.build/fork/update-*.log` in its checkout |
 | Sparkle's private key | login keychain, account `floe-mordy` |
 
-After changing the patch: commit, push `mordy/scale`, then `fork/update.sh --rebuild` to publish it as the next
+After changing the patch: commit, push `mordy/patch`, then `fork/update.sh --rebuild` to publish it as the next
 revision. The unattended checkout rebases and force-pushes the branch on each upstream release, so pull before editing.
 
 ## Undoing it
