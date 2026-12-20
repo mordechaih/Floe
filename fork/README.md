@@ -1,0 +1,56 @@
+# This fork
+
+[thaw-app/Floe](https://github.com/thaw-app/Floe) with one change: the launcher panel is drawn 1.25 times as large.
+Builds are published to this fork's own Sparkle feed, so the installed app updates itself as usual.
+
+## The patch
+
+Branch `mordy/scale` is the latest upstream release plus a few commits. The code is in
+`Sources/Floe/Launcher/LauncherScale.swift`; the launcher's window and its off-screen snapshot go through it.
+
+Change the factor without rebuilding (0.75 to 2.5, read at launch):
+
+```sh
+defaults write org.thaw.floe launcherScale -float 1.4
+```
+
+`Floe --pick` is left at upstream's size.
+
+## Updates
+
+`fork/update.sh` does the work; its header lists the options. When upstream publishes a release it rebases the
+patch onto it, builds with the Bun that release pins, and publishes only if all of this passes:
+
+- Floe's test suite, with the fork's own tests: a click on a button in the far corner of the enlarged panel, and a
+  scan that fails if any code makes, sizes or places the launcher panel without the scale;
+- the launcher, drawn off screen, is hosted by the patch and fills its enlarged window;
+- the three extensions in `EXTENSIONS` render (one that also fails in the installed app is skipped);
+- the same launcher and extension checks again on the signed archive, unpacked.
+
+A failure that is about the patch puts an informational item in the feed, which the app shows in its update window,
+and nothing is installed. Any other failure (network, keychain, GitHub) posts a notification and is tried again.
+
+The feed is `appcast.xml` on the `feed` release. Builds are releases named `<upstream>-mordy.<revision>`, with
+`CFBundleVersion` `<upstream build>.<revision>`, so the next upstream build always counts as newer.
+
+## Where things are
+
+| What | Where |
+| --- | --- |
+| Working copy, where the patch is edited and pushed | wherever you cloned this |
+| The unattended job's own checkout (not in `~/Documents`, which launchd may not read) | `~/.floe-fork/Floe` |
+| The job, every 6 hours, `fork/update.sh --follow-origin` | `~/Library/LaunchAgents/com.mordechaih.floe-fork-update.plist` |
+| Its output | `~/Library/Logs/floe-fork-update.log`, and `.build/fork/update-*.log` in its checkout |
+| Sparkle's private key | login keychain, account `floe-mordy` |
+
+After changing the patch: commit, push `mordy/scale`, then `fork/update.sh --rebuild` to publish it as the next
+revision. The unattended checkout rebases and force-pushes the branch on each upstream release, so pull before editing.
+
+## Undoing it
+
+```sh
+launchctl bootout gui/$(id -u)/com.mordechaih.floe-fork-update
+rm ~/Library/LaunchAgents/com.mordechaih.floe-fork-update.plist
+rm -rf ~/.floe-fork
+brew reinstall --cask floe
+```
