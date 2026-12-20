@@ -108,7 +108,8 @@ struct ListRow: View, Equatable {
     var hasIconColumn = true
     /// The quick-pick keys that run the row, when they are shown.
     var hint: KeyCombination?
-    @ThawScaledMetric private var iconBox = ListStyle.iconBox
+    // Fork patch: the room a row without an icon keeps is the root list's box, as the icon's is.
+    @ThawScaledMetric private var iconBox = PanelRow.iconBox
 
     static func == (lhs: ListRow, rhs: ListRow) -> Bool {
         lhs.node.revision == rhs.node.revision && lhs.selected == rhs.selected && lhs.compact == rhs.compact && lhs.assetsPath == rhs.assetsPath
@@ -122,7 +123,8 @@ struct ListRow: View, Equatable {
     var body: some View {
         HStack(spacing: ThawSpacing.row) {
             if let icon = Self.icon(of: node) {
-                ListRowIcon(source: .icon(icon, assetsPath: assetsPath))
+                // Fork patch: the root list's size, where upstream draws 16 pt in a sidebar row's box.
+                IconView(value: icon, assetsPath: assetsPath, size: PanelRow.iconBox)
             } else if hasIconColumn {
                 Color.clear.frame(width: iconBox, height: iconBox)
             }
