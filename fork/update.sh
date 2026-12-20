@@ -170,33 +170,31 @@ main() {
         false
     }
 
-    STAGE="checking that the launcher is drawn enlarged"
-    say "$STAGE"
-    ABOUT_PATCH=1
-    check_hosting "$APP"
-    ABOUT_PATCH=0
-
-    STAGE="running the extensions"
-    say "$STAGE"
-    passed=()
-    local entry
-    for entry in "${EXTENSIONS[@]}"; do check_extension "$APP" $entry; done
-    [[ "${#passed[@]}" -gt 0 ]] || say "WARNING: no extension could be checked (none runs in the installed app either)."
-
     STAGE="packaging"
     say "$STAGE"
     package
 
-    # What is checked from here on is the archive that ships, unpacked the way Sparkle unpacks it.
+    # Everything from here on is checked in the archive that ships, unpacked the way Sparkle unpacks it. It is signed
+    # as the installed app is, so macOS gives it the permissions the installed app has; the unsigned build would be
+    # asked for each of them again, and an extension waiting on that prompt looks unresponsive.
     STAGE="checking the packaged app"
     say "$STAGE"
     rm -rf "$WORK/shipped" && mkdir -p "$WORK/shipped"
     ditto -x -k "$ZIP" "$WORK/shipped"
     ABOUT_PATCH=1
     check_shipped
+
+    STAGE="checking that the launcher is drawn enlarged"
+    say "$STAGE"
     check_hosting "$SHIPPED"
-    [[ "${#passed[@]}" -eq 0 ]] || check_extension "$SHIPPED" ${passed[0]}
     ABOUT_PATCH=0
+
+    STAGE="running the extensions"
+    say "$STAGE"
+    passed=()
+    local entry
+    for entry in "${EXTENSIONS[@]}"; do check_extension "$SHIPPED" $entry; done
+    [[ "${#passed[@]}" -gt 0 ]] || say "WARNING: no extension could be checked (none runs in the installed app either)."
 
     # The project file and Bun's lockfile are rewritten by the build; neither belongs to the patch.
     git checkout -q -- Floe.xcodeproj runtime/bun.lock 2>/dev/null || true
