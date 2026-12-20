@@ -111,11 +111,25 @@ struct ListRow: View, Equatable {
         node.props["icon"] ?? node.props["content"]
     }
 
+    /// Fork patch: whether the icon is a picture (an avatar, a file's icon, a stack of faces) and not a glyph. A picture
+    /// is drawn without the tile a symbol sits on, which shows through wherever the picture is clear. A tinted image
+    /// is drawn in one color as a symbol is, so it keeps the tile.
+    nonisolated static func isPicture(_ icon: Any?) -> Bool {
+        if let dict = icon as? [String: Any] {
+            if dict["tintColor"] != nil { return false }
+            if dict["fileIcon"] is String { return true }
+            return isPicture(dict["source"] ?? dict["value"] ?? dict["light"] ?? dict["dark"])
+        }
+        // Two characters or fewer is an emoji or a letter, which the icon draws as text.
+        guard let string = icon as? String else { return false }
+        return !string.hasPrefix("icon:") && string.count > 2
+    }
+
     var body: some View {
         HStack(spacing: ThawSpacing.row) {
             if let icon = Self.icon(of: node) {
                 // Fork patch: the root list's size, where upstream draws 16 pt in a sidebar row's box.
-                IconView(value: icon, assetsPath: assetsPath, size: PanelRow.iconBox)
+                IconView(value: icon, assetsPath: assetsPath, size: PanelRow.iconBox, isFramed: !Self.isPicture(icon))
             } else if hasIconColumn {
                 Color.clear.frame(width: PanelRow.iconBox, height: PanelRow.iconBox)
             }
