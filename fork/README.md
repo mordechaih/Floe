@@ -46,6 +46,27 @@ patch onto it, builds with the Bun that release pins, and publishes only if all 
 A failure that is about the patch puts an informational item in the feed, which the app shows in its update window,
 and nothing is installed. Any other failure (network, keychain, GitHub) posts a notification and is tried again.
 
+### When an update breaks
+
+After a failure about the patch, the unattended job has Claude try a fix. It works in a checkout of its own
+(`~/.floe-fork/autofix`), where it may edit files and run git, `swift build` and `swift test`, and nothing else: it
+cannot push. The job then checks the result is the new release plus commits, runs the fork's own tests on it, pushes
+it as `autofix/<release>` and opens a pull request on this fork against `autofix-base/<release>` (upstream's release,
+there only so the pull request shows the whole patch). The notification and the app's update window link to it.
+
+- **Merge the pull request to approve.** The next run takes its commits as the patch, builds and runs every check,
+  and publishes only if they pass. Run `fork/update.sh` in the job's checkout to not wait for it.
+- **Close it to reject,** and fix the patch by hand on `mordy/scale`.
+
+One fix is tried per release. Claude signs in with a token from `claude setup-token`, kept in the login keychain:
+
+```sh
+security add-generic-password -U -a "$USER" -s floe-fork-claude -w
+```
+
+Without that item it uses the `claude` command's own login, which expires. `FORK_AUTOFIX=0` in the job's environment
+turns the fix attempt off; `FORK_AUTOFIX=1` turns it on for a run by hand.
+
 The feed is `appcast.xml` on the `feed` release. Builds are releases named `<upstream>-mordy.<revision>`, with
 `CFBundleVersion` `<upstream build>.<revision>`, so the next upstream build always counts as newer.
 
