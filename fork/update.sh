@@ -87,7 +87,16 @@ main() {
     git fetch -q upstream --tags
     git fetch -q origin
     if [[ "$follow" -eq 1 ]]; then
+        local before
+        before=$(git rev-parse "HEAD:fork/update.sh")
         git reset -q --hard "refs/remotes/origin/$BRANCH"
+        if [[ "$before" != "$(git rev-parse "HEAD:fork/update.sh")" && -z "${FORK_UPDATE_RESTARTED:-}" ]]; then
+            # This script changed with the patch: start over as the new one, which bash has not read yet.
+            say "fork/update.sh changed; starting again as the new version."
+            rm -rf "$LOCK"
+            LOCKED=0
+            FORK_UPDATE_RESTARTED=1 exec /bin/bash "$ROOT/fork/update.sh" "$@"
+        fi
     elif [[ "$(git rev-parse "$BRANCH")" != "$(git rev-parse "refs/remotes/origin/$BRANCH" 2>/dev/null || git rev-parse "$BRANCH")" ]] &&
         git merge-base --is-ancestor "$BRANCH" "refs/remotes/origin/$BRANCH"; then
         # The unattended checkout rebased and pushed the patch since this one last looked.
@@ -342,11 +351,15 @@ extension_renders() {
 # nothing about the build (it is not installed, or needs the network or a permission this run lacks), so it is skipped.
 check_extension() {
     local app=$1 name=$2 command=$3
-    # Twice: the first run after a build bundles the command anew, and can be slow enough to be called unresponsive.
-    if extension_renders "$app" "$name" "$command" || extension_renders "$app" "$name" "$command"; then
-        passed+=("$name $command")
-        return 0
-    fi
+    # Several tries: the first runs of a freshly built app can be slow enough for Floe to call a command unresponsive.
+    local attempt
+    for attempt in 1 2 3 4; do
+        if extension_renders "$app" "$name" "$command"; then
+            passed+=("$name $command")
+            return 0
+        fi
+        sleep 10
+    done
     local reason
     reason=$(grep -E "^SELFTEST (FAILURE|FAIL)|^Error" "$WORK/selftest-$name.txt" | head -1 | cut -c1-200)
     if [[ -d "$INSTALLED" ]] && ! extension_renders "$INSTALLED" "$name" "$command"; then
