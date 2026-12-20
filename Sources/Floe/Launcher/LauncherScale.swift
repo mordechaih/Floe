@@ -95,6 +95,18 @@ final class ScaledHost: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// The panel is told the scale before SwiftUI asks it how dense to draw.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        (newWindow as? LauncherPanel)?.density = factor
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window is LauncherPanel else { return }
+        subviews.forEach { $0.viewDidChangeBackingProperties() }
+    }
+
     func embed(_ content: NSView) {
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
