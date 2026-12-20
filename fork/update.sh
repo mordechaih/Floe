@@ -15,6 +15,8 @@
 #   fork/update.sh --rebuild   # publish the current patch again as the next fork revision of the same release
 #   fork/update.sh --dry-run   # everything but pushing, releasing and touching the feed
 #   fork/update.sh --install   # after publishing, replace /Applications/Floe.app with the build (first install)
+#   fork/update.sh --follow-origin  # first make the local patch branch what the fork on GitHub has (the unattended
+#                                   # checkout's mode: the patch is edited elsewhere and pushed)
 set -Eeuo pipefail
 
 main() {
@@ -34,12 +36,13 @@ main() {
     SHIPPED="$WORK/shipped/Floe.app"
     export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-    rebuild=0 dry=0 install=0
+    rebuild=0 dry=0 install=0 follow=0
     for arg in "$@"; do
         case "$arg" in
             --rebuild) rebuild=1 ;;
             --dry-run) dry=1 ;;
             --install) install=1 ;;
+            --follow-origin) follow=1 ;;
             *) echo "Unknown option: $arg" >&2; exit 2 ;;
         esac
     done
@@ -68,6 +71,13 @@ main() {
     upstream_tag=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
     git fetch -q upstream --tags
     git fetch -q origin
+    if [[ "$follow" -eq 1 ]]; then
+        git reset -q --hard "refs/remotes/origin/$BRANCH"
+    elif [[ "$(git rev-parse "$BRANCH")" != "$(git rev-parse "refs/remotes/origin/$BRANCH" 2>/dev/null || git rev-parse "$BRANCH")" ]] &&
+        git merge-base --is-ancestor "$BRANCH" "refs/remotes/origin/$BRANCH"; then
+        # The unattended checkout rebased and pushed the patch since this one last looked.
+        git merge -q --ff-only "refs/remotes/origin/$BRANCH"
+    fi
     base=$(git describe --tags --abbrev=0 --exclude "*-*" "$BRANCH")
     patch_sha=$(git rev-parse --short "$BRANCH")
 
