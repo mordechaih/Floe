@@ -51,7 +51,7 @@ and nothing is installed. Any other failure (network, keychain, GitHub) posts a 
 After a failure about the patch, the unattended job has Claude try a fix. It works in a checkout of its own
 (`~/.floe-fork/autofix`), where it may edit files and run git, `swift build` and `swift test`, and nothing else: it
 cannot push. The job then checks the result is the new release plus commits, runs the fork's own tests on it, pushes
-it as `autofix/<release>` and opens a pull request on this fork against `autofix-base/<release>` (upstream's release,
+it as `autofix/<release>-<commit>` and opens a pull request on this fork against `autofix-base/<release>-<commit>` (upstream's release,
 there only so the pull request shows the whole patch). The notification and the app's update window link to it.
 
 - **Merge the pull request to approve.** The next run takes its commits as the patch, builds and runs every check,
