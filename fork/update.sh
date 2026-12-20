@@ -63,13 +63,24 @@ main() {
     # One lock for every checkout: two builds at once slow each other enough to make the extension checks time out.
     LOCK="$HOME/.floe-fork/update.lock"
     mkdir -p "$HOME/.floe-fork"
-    mkdir "$LOCK" 2>/dev/null || { DETAIL="Another run holds $LOCK (remove it if none is running)."; false; }
+    # A lock whose run is gone (the Mac slept or shut down in the middle) is taken over.
+    if [[ -d "$LOCK" ]] && ! kill -0 "$(cat "$LOCK/pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+        rm -rf "$LOCK"
+    fi
+    mkdir "$LOCK" 2>/dev/null || { DETAIL="Another run (process $(cat "$LOCK/pid" 2>/dev/null)) is in progress."; false; }
     LOCKED=1
+    echo $$ >"$LOCK/pid"
     say "Log: $LOG"
     find "$WORK" -maxdepth 1 -name "flagged-*" -mmin +1440 -delete
 
-    [[ -z "$(git status --porcelain)" ]] || { DETAIL="The checkout has uncommitted changes; commit or stash them, then run fork/update.sh."; false; }
-    [[ "$(git rev-parse --abbrev-ref HEAD)" == "$BRANCH" ]] || git checkout -q "$BRANCH"
+    if [[ "$follow" -eq 1 ]]; then
+        # The unattended checkout is nobody's working copy: whatever an interrupted run left in it is discarded.
+        git rebase --abort >/dev/null 2>&1 || true
+        git checkout -q -f "$BRANCH"
+    else
+        [[ -z "$(git status --porcelain)" ]] || { DETAIL="The checkout has uncommitted changes; commit or stash them, then run fork/update.sh."; false; }
+        [[ "$(git rev-parse --abbrev-ref HEAD)" == "$BRANCH" ]] || git checkout -q "$BRANCH"
+    fi
 
     STAGE="looking for a release"
     upstream_tag=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
@@ -416,7 +427,7 @@ publish_feed() {
 }
 
 on_exit() {
-    [[ "${LOCKED:-0}" -eq 0 ]] || rmdir "$LOCK" 2>/dev/null || true
+    [[ "${LOCKED:-0}" -eq 0 ]] || rm -rf "$LOCK" 2>/dev/null || true
 }
 
 # Something failed: leave the checkout as it was, and say so where it will be seen.
