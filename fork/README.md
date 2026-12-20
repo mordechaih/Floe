@@ -35,7 +35,7 @@ Symbols, tinted images and emoji keep the tile; `ListRow.isPicture` decides.
 
 Upstream announces an update only by renaming an item in the status menu, and with automatic downloads on Sparkle
 installs it when Floe quits, which a launcher rarely does. Here the root list's bottom bar shows a button next to
-the gear, "Update to 0.8.0-mordy.1…", while an update waits:
+the gear, "Update to 0.8.0…" (the feed names a build by upstream's version), while an update waits:
 
 - downloaded already (automatic downloads on): a click installs it and relaunches Floe, with no window;
 - found but not downloaded, or a note from the feed that a release was held back: a click opens Sparkle's window.
