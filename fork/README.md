@@ -27,6 +27,10 @@ draws 26 pt times its Interface Size, which is 31 pt at Larger.
 
 The Actions menu, a grid's tiles and accessory icons are left at upstream's sizes.
 
+Upstream draws a rounded tile behind every icon. In an extension's list a picture (an avatar, a file's icon, the Slack
+extension's stack of faces) is drawn without it here, since the tile shows through wherever the picture is clear.
+Symbols, tinted images and emoji keep the tile; `ListRow.isPicture` decides.
+
 ## Updates
 
 `fork/update.sh` does the work; its header lists the options. When upstream publishes a release it rebases the
