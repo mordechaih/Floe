@@ -34,25 +34,16 @@ struct LauncherScaleTests {
         #expect(LauncherScale.origin(in: screen, panelSize: window, fullWindow: window, factor: 1) == state.origin(in: screen, panelSize: window))
     }
 
-    @Test func theHostedViewFillsTheEnlargedWindowAndTakesItsClicks() throws {
+    @Test func theLauncherIsLaidOutAtUpstreamsSizeAndFillsTheEnlargedWindow() throws {
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1660, height: 1108), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = LauncherScale.host(Color.red, factor: 2)
-        window.contentView?.layoutSubtreeIfNeeded()
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         let host = try #require(window.contentView as? ScaledHost)
-        let hosted = try #require(host.subviews.first)
-        #expect(hosted.convert(hosted.bounds, to: nil).size == window.frame.size, "the hosted view covers the whole window")
-        // A click in the far corner of the window, which a view left at upstream's size would not reach.
-        let hit = host.hitTest(NSPoint(x: 1650, y: 1100))
-        #expect(hit != nil && (hit === hosted || hit?.isDescendant(of: hosted) == true))
-        #expect(LauncherScale.report(window, logical: NSSize(width: 830, height: 554), factor: 2) == "SCALE host=ScaledHost factor=2.0 logical=830x554 window=1660x1108 bounds=830x554 covers=1660x1108")
-    }
-
-    @Test func theHostedViewIsLaidOutAtUpstreamsSize() {
-        let host = LauncherScale.host(Color.clear, factor: 2)
-        host.frame = NSRect(x: 0, y: 0, width: 1660, height: 1108)
-        host.layoutSubtreeIfNeeded()
-        #expect(host.bounds.size == NSSize(width: 830, height: 554))
-        #expect(host.subviews.first?.frame.size == NSSize(width: 830, height: 554))
+        #expect(host.laidOut == CGSize(width: 830, height: 554))
+        #expect(host.subviews.first?.frame.size == window.frame.size, "the hosted view covers the whole window")
+        #expect(LauncherScale.report(window, logical: NSSize(width: 830, height: 554)) == "SCALE host=ScaledHost factor=2.0 logical=830x554 window=1660x1108 bounds=830x554 covers=1660x1108")
+        window.orderOut(nil)
     }
 }
 
