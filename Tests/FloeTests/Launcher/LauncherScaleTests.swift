@@ -47,6 +47,26 @@ struct LauncherScaleTests {
     }
 }
 
+/// Text in the enlarged panel is drawn at the enlarged size: stretched text is soft.
+@MainActor
+struct LauncherScaleDensityTests {
+    @Test func aPanelHostingTheScaledLauncherReportsADenserScreen() {
+        let panel = LauncherPanel(size: NSSize(width: 400, height: 300))
+        let plain = panel.backingScaleFactor
+        #expect(panel.density == 1)
+        panel.contentView = LauncherScale.host(Color.clear, factor: 1.25)
+        #expect(panel.density == 1.25)
+        #expect(panel.backingScaleFactor == plain * 1.25)
+    }
+
+    @Test func anyOtherWindowIsLeftAlone() {
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        let plain = window.backingScaleFactor
+        window.contentView = LauncherScale.host(Color.clear, factor: 1.25)
+        #expect(window.backingScaleFactor == plain)
+    }
+}
+
 /// Every place that makes, sizes or places the launcher panel goes through `LauncherScale`. Upstream adding a new
 /// one would rebase cleanly and leave that path at upstream's size, so this reads the sources and fails instead.
 @Suite("The fork's scale reaches every launcher panel")
