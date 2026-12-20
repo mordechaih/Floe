@@ -36,6 +36,18 @@ enum LauncherScale {
         return NSPoint(x: visibleFrame.midX - panelSize.width / 2, y: top - panelSize.height)
     }
 
+    /// How many times denser than the screen the panel draws, so every whole layout point lands on a whole drawn
+    /// pixel. SwiftUI places text on whole layout points; at 1.25 on a 2x screen a point is 2.5 pixels, odd points
+    /// land on half pixels, and text drawn there is resampled soft. Drawn at twice the density those are whole
+    /// pixels, and the screen shows each as the average of four, which is how text between pixels is meant to look.
+    static func oversampling(pixelsPerPoint: CGFloat) -> CGFloat {
+        for times in 1...4 {
+            let pixels = pixelsPerPoint * CGFloat(times)
+            if abs(pixels - pixels.rounded()) < 0.001 { return CGFloat(times) }
+        }
+        return 2
+    }
+
     /// The window's content view: `rootView` in Floe's theme, laid out at upstream's size and drawn `factor` times as large.
     static func host<Content: View>(_ rootView: Content, factor: CGFloat = factor) -> NSView {
         let host = ScaledHost(factor: factor)
@@ -68,7 +80,9 @@ private struct ScaledRoot<Content: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let logical = CGSize(width: proxy.size.width / factor, height: proxy.size.height / factor)
+            // Whole points, as upstream sizes the panel: the window's size is this times the factor, rounded, and
+            // dividing the rounding back in would lay every row out a fraction of a pixel off.
+            let logical = CGSize(width: (proxy.size.width / factor).rounded(), height: (proxy.size.height / factor).rounded())
             content
                 .frame(width: logical.width, height: logical.height)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { host?.laidOut = $0 }
