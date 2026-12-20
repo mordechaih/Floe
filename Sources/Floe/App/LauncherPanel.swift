@@ -22,4 +22,13 @@ final class LauncherPanel: NSPanel {
     override var canBecomeKey: Bool {
         true
     }
+
+    /// Fork: how much larger than upstream's layout the panel's content is drawn (`LauncherScale`), 1 when it is not.
+    var density: CGFloat = 1
+
+    /// Fork: the screen's density times `density`, so text is drawn for the size it is shown at, not drawn at
+    /// upstream's size and stretched, which leaves it soft.
+    override var backingScaleFactor: CGFloat {
+        super.backingScaleFactor * density
+    }
 }
