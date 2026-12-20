@@ -56,7 +56,22 @@ struct LauncherScaleDensityTests {
         #expect(panel.density == 1)
         panel.contentView = LauncherScale.host(Color.clear, factor: 1.25)
         #expect(panel.density == 1.25)
-        #expect(panel.backingScaleFactor == plain * 1.25)
+        // A whole number of drawn pixels to a layout point: 2.5 on a 2x screen is drawn at 5.
+        let pixels = plain * 1.25 * LauncherScale.oversampling(pixelsPerPoint: plain * 1.25)
+        #expect(panel.backingScaleFactor == pixels)
+        #expect(abs(pixels - pixels.rounded()) < 0.001)
+    }
+
+    @Test(arguments: [(2.0, 1.0), (2.5, 2.0), (3.0, 1.0), (1.25, 4.0), (1.5, 2.0), (2.8, 2.0)])
+    func drawingIsDenseEnoughForWholePixels(pixelsPerPoint: Double, times: Double) {
+        #expect(Double(LauncherScale.oversampling(pixelsPerPoint: CGFloat(pixelsPerPoint))) == times)
+    }
+
+    @Test func aPanelAtUpstreamsSizeIsDrawnAsUpstreamDrawsIt() {
+        let panel = LauncherPanel(size: NSSize(width: 400, height: 300))
+        let plain = panel.backingScaleFactor
+        panel.contentView = LauncherScale.host(Color.clear, factor: 1)
+        #expect(panel.backingScaleFactor == plain)
     }
 
     @Test func anyOtherWindowIsLeftAlone() {

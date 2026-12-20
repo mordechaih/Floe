@@ -7,6 +7,7 @@ Builds are published to this fork's own Sparkle feed, so the installed app updat
 
 Branch `mordy/scale` is the latest upstream release plus a few commits. The code is in
 `Sources/Floe/Launcher/LauncherScale.swift`; the launcher's window and its off-screen snapshot go through it.
+`LauncherPanel` also reports a denser screen, so text is drawn for the size it is shown at and stays sharp.
 
 Change the factor without rebuilding (0.75 to 2.5, read at launch):
 
