@@ -164,7 +164,8 @@ final class LauncherWindow: NSObject, NSWindowDelegate {
         idleTrim?.cancel()
         idleTrim = nil
         if panel == nil {
-            let created = LauncherPanel(size: model.panelState.windowSize(in: settings.launcherLayout))
+            let size = model.panelState.windowSize(in: settings.launcherLayout)
+            let created = LauncherPanel(size: size)
             created.delegate = self
             created.contentView = NSHostingView(rootView: LauncherView(model: model).openingLinksInTheChosenBrowser().thawTheme(.floe))
             panel = created
