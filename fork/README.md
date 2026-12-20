@@ -1,6 +1,7 @@
 # This fork
 
-[thaw-app/Floe](https://github.com/thaw-app/Floe) with one change: the launcher panel is drawn 1.25 times as large.
+[thaw-app/Floe](https://github.com/thaw-app/Floe) with two changes: the launcher panel is drawn 1.25 times as large,
+and every list row's icon is the size of the root list's.
 Builds are published to this fork's own Sparkle feed, so the installed app updates itself as usual.
 
 ## The patch
@@ -17,13 +18,23 @@ defaults write org.thaw.floe launcherScale -float 1.4
 
 `Floe --pick` is left at upstream's size.
 
+### Row icons
+
+Upstream draws a row's icon at 24 pt in the root list and at 16 pt in an extension's list and the clipboard
+history. Here those two draw it at 24 pt as well (`PanelRow.iconBox`), in `ExtensionListViews.swift` and
+`ClipboardHistoryView.swift`; rows keep their height. At the default scale that is 30 pt on screen. Tinycast 0.22.0
+draws 26 pt times its Interface Size, which is 31 pt at Larger.
+
+The Actions menu, a grid's tiles and accessory icons are left at upstream's sizes.
+
 ## Updates
 
 `fork/update.sh` does the work; its header lists the options. When upstream publishes a release it rebases the
 patch onto it, builds with the Bun that release pins, and publishes only if all of this passes:
 
-- Floe's test suite, with the fork's own tests: a click on a button in the far corner of the enlarged panel, and a
-  scan that fails if any code makes, sizes or places the launcher panel without the scale;
+- Floe's test suite, with the fork's own tests: a click on a button in the far corner of the enlarged panel, a
+  scan that fails if any code makes, sizes or places the launcher panel without the scale, and one that fails if a
+  list row's icon is back at upstream's size;
 - the launcher, drawn off screen, is hosted by the patch and fills its enlarged window;
 - the three extensions in `EXTENSIONS` render (one that also fails in the installed app is skipped);
 - the same launcher and extension checks again on the signed archive, unpacked.

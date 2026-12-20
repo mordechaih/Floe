@@ -114,9 +114,10 @@ struct ListRow: View, Equatable {
     var body: some View {
         HStack(spacing: ThawSpacing.row) {
             if let icon = Self.icon(of: node) {
-                ListRowIcon(source: .icon(icon, assetsPath: assetsPath))
+                // Fork patch: the root list's size, where upstream draws 16 pt in a sidebar row's box.
+                IconView(value: icon, assetsPath: assetsPath, size: PanelRow.iconBox)
             } else if hasIconColumn {
-                Color.clear.frame(width: ListStyle.iconBox, height: ListStyle.iconBox)
+                Color.clear.frame(width: PanelRow.iconBox, height: PanelRow.iconBox)
             }
             Text(node.string("title") ?? "").lineLimit(1)
             if !compact, let subtitle = node.string("subtitle") {

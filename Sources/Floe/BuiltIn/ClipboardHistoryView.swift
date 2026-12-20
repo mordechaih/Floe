@@ -295,7 +295,8 @@ private struct ClipboardRow: View {
 
     var body: some View {
         HStack(spacing: ThawSpacing.row) {
-            ListRowIcon(source: .symbol(entry.kind.symbol))
+            // Fork patch: the root list's size and tile. IconView takes an SF Symbol's own name after "icon:".
+            IconView(value: "icon:\(entry.kind.symbol)", assetsPath: "", size: PanelRow.iconBox)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 Text(subtitle)
