@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keeps this fork's patched Floe in step with upstream.
 #
-# When thaw-app/Floe publishes a release, this rebases the fork's patch (branch mordy/scale) onto it, builds,
+# When thaw-app/Floe publishes a release, this rebases the fork's patch (branch mordy/patch) onto it, builds,
 # checks that the patch still does what it should, and publishes the build to the fork's Sparkle feed, so the
 # installed app offers it as an ordinary update.
 #
@@ -32,7 +32,7 @@ main() {
     ROOT=$PWD
     UPSTREAM_REPO="thaw-app/Floe"
     FORK_REPO="mordechaih/Floe"
-    BRANCH="mordy/scale"
+    BRANCH="mordy/patch"
     SUFFIX="mordy"
     # The two FORK_UPDATE_ variables are for trying the failure path: a made-up release and a feed nobody reads.
     FEED_TAG="${FORK_UPDATE_FEED_TAG:-feed}"
@@ -246,8 +246,8 @@ main() {
     git tag -f "$fork_tag" >/dev/null
     # Not forced: a tag that is already there under this name is somebody's published build.
     git push -q origin "refs/tags/$fork_tag" >>"$LOG" 2>&1
-    gh release create "$fork_tag" "$ZIP" --repo "$FORK_REPO" --title "Floe $upstream_tag (scaled, revision $revision)" \
-        --notes "Upstream [$upstream_tag](https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag) with this fork's panel scale patch ($(git rev-parse --short HEAD)). Built and checked by fork/update.sh." \
+    gh release create "$fork_tag" "$ZIP" --repo "$FORK_REPO" --title "Floe $upstream_tag (patched, revision $revision)" \
+        --notes "Upstream [$upstream_tag](https://github.com/$UPSTREAM_REPO/releases/tag/$upstream_tag) with this fork's patch ($(git rev-parse --short HEAD)). Built and checked by fork/update.sh." \
         --latest >>"$LOG" 2>&1
     publish_feed "$WORK/appcast.xml"
     rm -f "$WORK"/flagged-* "$STREAK"
@@ -586,7 +586,7 @@ builds, runs every check, and publishes only if they all pass. **To reject, clos
 The base branch only exists to show this diff: it is upstream $upstream_tag, and the diff is the whole patch on it.
 
 **Checked by the job, not by Claude:** the branch is $upstream_tag plus commits, nothing is left uncommitted, and the
-fork's own tests (LauncherScale, RowIconSize) **$guards**. The full test suite and the app checks run after you merge.
+fork's own tests (LauncherScale, RowIconSize, UpdateNotice) **$guards**. The full test suite and the app checks run after you merge.
 
 ## Claude's report
 
@@ -658,7 +658,7 @@ on_failure() {
   <channel>
     <title>Floe ($FORK_REPO)</title>
     <item>
-      <title>$upstream_tag is out, but the size patch failed</title>
+      <title>$upstream_tag is out, but the fork's patch failed</title>
       <pubDate>$(date -R)</pubDate>
       <sparkle:version>$build</sparkle:version>
       <sparkle:shortVersionString>$upstream_tag (not built)</sparkle:shortVersionString>
