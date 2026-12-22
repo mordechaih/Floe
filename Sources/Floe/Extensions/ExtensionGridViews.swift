@@ -84,7 +84,8 @@ struct GridTile: View, Equatable {
             && lhs.fills == rhs.fills && lhs.inset == rhs.inset && lhs.assetsPath == rhs.assetsPath && lhs.hint == rhs.hint
     }
 
-    private static let shape = RoundedRectangle(cornerRadius: ThawRadius.control, style: .continuous)
+    static let cornerRadius = ThawRadius.control
+    private static let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
     var body: some View {
         // { value, tooltip } wraps the content with a tooltip; anything else is the content itself.
@@ -125,15 +126,15 @@ struct GridTile: View, Equatable {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// A color fills the tile; an image is as large as the fit and the inset let it be.
+    /// A color fills the tile; an image is as large as the fit and the inset let it be, and its corners follow the tile's.
     @ViewBuilder
     private func tileContent(_ value: Any?, in size: CGSize) -> some View {
         if let color = Palette.color((value as? [String: Any])?["color"]) {
             color
         } else {
-            let side = fills ? max(size.width, size.height) : min(size.width, size.height) * (1 - 2 * inset)
+            let frame = GridImageFrame(tile: size, radius: Self.cornerRadius, inset: inset, fills: fills)
             // Sized by the tile, not by the text.
-            IconView(value: value, assetsPath: assetsPath, size: side, isFramed: false, isRead: node.string("title") == nil && node.string("subtitle") == nil)
+            IconView(value: value, assetsPath: assetsPath, size: frame.side, isFramed: false, isRead: node.string("title") == nil && node.string("subtitle") == nil, tile: frame)
                 .environment(\.thawTextSize, .default)
                 .frame(width: size.width, height: size.height)
         }
