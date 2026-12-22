@@ -1,7 +1,8 @@
 # This fork
 
-[thaw-app/Floe](https://github.com/thaw-app/Floe) with three changes: the launcher panel is drawn 1.25 times as large,
-every list row's icon is the size of the root list's, and an update that is waiting shows as a button in the launcher.
+[thaw-app/Floe](https://github.com/thaw-app/Floe) with four changes: the launcher panel is drawn 1.25 times as large,
+every list row's icon is the size of the root list's, an image in an extension's grid is shown whole with corners that
+follow its tile's, and an update that is waiting shows as a button in the launcher.
 Builds are published to this fork's own Sparkle feed, so the installed app updates itself as usual.
 
 ## The patch
@@ -31,6 +32,22 @@ Upstream draws a rounded tile behind every icon. In an extension's list a pictur
 extension's stack of faces) is drawn without it here, since the tile shows through wherever the picture is clear.
 Symbols, tinted images and emoji keep the tile; `ListRow.isPicture` decides.
 
+### Grid tiles
+
+Upstream draws a grid tile's image as it draws an icon: scaled to fill a square, cropped, and clipped to a squircle
+rounded by 22% of its side. In a five-column grid that is a 26 pt corner inside a tile rounded by 12 pt. Here the
+image is drawn in a box of its own, the tile less its inset:
+
+- with the default fit the whole image shows, with space beside it when its shape is not the tile's. `fit="fill"`
+  still crops it, to the tile's shape and not to a square;
+- the box's corners are the tile's 12 pt less the inset, so the two curves share a center, and never less than 6 pt
+  (`GridImageFrame.minimumRadius`), since an inset usually takes most of the tile's radius or all of it. With no
+  inset they are the tile's own.
+
+An image with a circle mask stays a circle, and an image that is rounded in its own file keeps that rounding. Icons
+anywhere else are drawn as upstream draws them. The code is `GridImageFrame` in `Extensions/GridLayout.swift`;
+`GridTile` makes one for its size and hands it to `IconView` as `tile`.
+
 ### Update button
 
 Upstream announces an update only by renaming an item in the status menu, and with automatic downloads on Sparkle
@@ -51,7 +68,8 @@ patch onto it, builds with the Bun that release pins, and publishes only if all 
 
 - Floe's test suite, with the fork's own tests: a click on a button in the far corner of the enlarged panel, a
   scan that fails if any code makes, sizes or places the launcher panel without the scale, one that fails if a
-  list row's icon is back at upstream's size, and one that fails if the update button is gone from the bottom bar;
+  list row's icon is back at upstream's size, ones that draw a grid tile's image and fail if it is cropped or rounded
+  as upstream's is, and one that fails if the update button is gone from the bottom bar;
 - the launcher, drawn off screen, is hosted by the patch and fills its enlarged window;
 - the three extensions in `EXTENSIONS` render (one that also fails in the installed app is skipped);
 - the same launcher and extension checks again on the signed archive, unpacked.
