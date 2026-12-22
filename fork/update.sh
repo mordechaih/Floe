@@ -520,7 +520,7 @@ Your job: leave this checkout's current branch ($head) as $upstream_tag plus the
    is for: add the patch to upstream's new code, do not put upstream's old code back.
 3. Before the first build run ./scripts/build-rust.sh. Leave runtime/ and its packages alone: the update job
    installs them itself, with the Bun this release pins.
-4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*, UpdateNotice*) say what the patch must
+4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*, GridImageFrame*, UpdateNotice*) say what the patch must
    keep doing: fix the code so they pass. Change one of them only where upstream renamed or moved what it reads.
    Do not disable, delete or weaken a test, upstream's or the fork's.
 5. Commit each fix with git commit -s, as its own commit after the patch's commits or folded into the commit it
@@ -565,7 +565,7 @@ EOF
         git worktree remove --force "$tree" >/dev/null 2>&1
         return 0
     fi
-    if (cd "$tree" && swift test --filter "LauncherScale|RowIconSize|UpdateNotice" >>"$LOG" 2>&1); then
+    if (cd "$tree" && swift test --filter "LauncherScale|RowIconSize|GridImageFrame|UpdateNotice" >>"$LOG" 2>&1); then
         guards="pass"
     else
         guards="FAIL"
@@ -586,7 +586,7 @@ builds, runs every check, and publishes only if they all pass. **To reject, clos
 The base branch only exists to show this diff: it is upstream $upstream_tag, and the diff is the whole patch on it.
 
 **Checked by the job, not by Claude:** the branch is $upstream_tag plus commits, nothing is left uncommitted, and the
-fork's own tests (LauncherScale, RowIconSize, UpdateNotice) **$guards**. The full test suite and the app checks run after you merge.
+fork's own tests (LauncherScale, RowIconSize, GridImageFrame, UpdateNotice) **$guards**. The full test suite and the app checks run after you merge.
 
 ## Claude's report
 
