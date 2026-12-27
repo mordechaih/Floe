@@ -117,3 +117,32 @@ nonisolated struct GridLayout: Equatable {
         return section.start + min(line * section.columns + min(column, section.columns - 1), section.count - 1)
     }
 }
+
+/// Where a Grid tile draws its image: a box in the middle of the tile, with the tile's inset around it.
+nonisolated struct GridImageFrame: Equatable {
+    let size: CGSize
+    /// The tile's radius less the space between the tile and the box, so the two curves share a center: the
+    /// tile's own radius with no inset, and never less than `minimumRadius`, since a wider inset would leave
+    /// the image with square corners in a rounded tile.
+    let cornerRadius: CGFloat
+    static let minimumRadius: CGFloat = 6
+    /// Whether the image fills the box, cropped, or fits inside it whole.
+    let fills: Bool
+
+    /// The inset is a share of the tile's shorter side. An image that fills takes the whole tile.
+    init(tile: CGSize, radius: CGFloat, inset: Double, fills: Bool) {
+        let shorterSide = max(0, min(tile.width, tile.height))
+        let gap = fills ? 0 : shorterSide * min(max(inset, 0), 0.5)
+        size = CGSize(width: max(0, tile.width - 2 * gap), height: max(0, tile.height - 2 * gap))
+        // A tile rounded less than the minimum keeps its own radius: the image is never rounder than its tile.
+        let least = max(0, min(radius, Self.minimumRadius))
+        cornerRadius = max(radius - gap, least)
+        self.fills = fills
+    }
+
+    /// The side a symbol is sized for and a thumbnail is made for: the box's longer side when the image fills
+    /// it, its shorter side when the image fits, so the thumbnail has the pixels either way.
+    var side: CGFloat {
+        fills ? max(size.width, size.height) : min(size.width, size.height)
+    }
+}
