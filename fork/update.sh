@@ -5,10 +5,10 @@
 # checks that the patch still does what it should, and publishes the build to the fork's Sparkle feed, so the
 # installed app offers it as an ordinary update.
 #
-# A failure that says something about the patch (a rebase conflict, a compile error, a failing test, a launcher
-# that is not drawn enlarged, an extension that runs in the installed app but not in the new build) publishes
-# nothing: the feed gets an informational item instead, which the app shows in its update window. Any other
-# failure (the network, the keychain, GitHub) is only logged, and the next run tries again.
+# A failure that says something about the patch (a rebase conflict, a compile error, a failing test, an extension
+# that runs in the installed app but not in the new build) publishes nothing: the feed gets an informational item
+# instead, which the app shows in its update window. Any other failure (the network, the keychain, GitHub) is only
+# logged, and the next run tries again.
 #
 # The unattended run posts a notification only when something waits for you: a fix to approve, a patch that failed
 # with no fix proposed, or $STREAK_LIMIT runs in a row that could not finish. Everything else, a published build
@@ -214,10 +214,6 @@ main() {
     ditto -x -k "$ZIP" "$WORK/shipped"
     ABOUT_PATCH=1
     check_shipped
-
-    STAGE="checking that the launcher is drawn enlarged"
-    say "$STAGE"
-    check_hosting "$SHIPPED"
     ABOUT_PATCH=0
 
     STAGE="running the extensions"
@@ -301,66 +297,6 @@ run_for() {
     done
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-}
-
-# The launcher, drawn off screen by the app at $1, must be hosted by the patch and fill its enlarged window.
-check_hosting() {
-    local app=$1 folder="$WORK/snapshot" out="$WORK/snapshot.txt" verdict
-    rm -rf "$folder" && mkdir -p "$folder"
-    run_for 90 "$out" "^SNAPSHOT ask-ai-earlier" "$app/Contents/MacOS/Floe" --panel-snapshot "$folder"
-    cat "$out" >>"$LOG"
-    verdict=$(python3 - "$out" "$folder/root.png" <<'EOF'
-import re, subprocess, sys
-
-out, png = sys.argv[1], sys.argv[2]
-text = open(out, errors="replace").read()
-
-def stored_factor():
-    try:
-        value = float(subprocess.run(["defaults", "read", "org.thaw.floe", "launcherScale"], capture_output=True, text=True).stdout or 0)
-    except ValueError:
-        value = 0
-    return value if 0.75 <= value <= 2.5 else 1.25
-
-def size(name, line):
-    found = re.search(name + r"=(\d+)x(\d+)", line)
-    return (int(found.group(1)), int(found.group(2))) if found else None
-
-scale = next((line for line in text.splitlines() if line.startswith("SCALE ")), None)
-if scale is None:
-    sys.exit(print("The app printed no SCALE line: the patch's report is gone from --panel-snapshot."))
-host = re.search(r"host=(\S+)", scale).group(1)
-factor = float(re.search(r"factor=([\d.]+)", scale).group(1))
-logical, window, bounds, covers = (size(name, scale) for name in ("logical", "window", "bounds", "covers"))
-problems = []
-if host != "ScaledHost":
-    problems.append(f"the launcher's content view is {host}, not the patch's ScaledHost")
-if abs(factor - stored_factor()) > 0.001:
-    problems.append(f"the app scales by {factor}, not {stored_factor()}")
-if None in (logical, window, bounds, covers):
-    problems.append("a size is missing from the SCALE line")
-else:
-    wanted = (round(logical[0] * factor), round(logical[1] * factor))
-    if any(abs(a - b) > 1 for a, b in zip(window, wanted)):
-        problems.append(f"the window is {window[0]}x{window[1]}, not {wanted[0]}x{wanted[1]}")
-    if any(abs(a - b) > 1 for a, b in zip(covers, window)):
-        problems.append(f"the launcher covers {covers[0]}x{covers[1]} of a {window[0]}x{window[1]} window")
-    if any(abs(a * factor - b) > 2 for a, b in zip(bounds, window)):
-        problems.append(f"the content is laid out at {bounds[0]}x{bounds[1]}, which is not the window over {factor}")
-    root = re.search(r"^SNAPSHOT root (\d+)x(\d+)", text, re.M)
-    if not root or (int(root.group(1)), int(root.group(2))) != window:
-        problems.append("the root snapshot was not taken at the window's size")
-    pixels = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", png], capture_output=True, text=True).stdout
-    drawn = [int(n) for n in re.findall(r"pixel(?:Width|Height): (\d+)", pixels)]
-    if len(drawn) != 2 or not any(abs(drawn[0] - window[0] * k) <= 2 and abs(drawn[1] - window[1] * k) <= 2 for k in (1, 2, 3)):
-        problems.append(f"the picture of the launcher is {drawn}, not the window's size")
-print("; ".join(problems))
-EOF
-)
-    if [[ -n "$verdict" ]]; then
-        DETAIL="In $(basename "$(dirname "$app")")/Floe.app: $verdict."
-        false
-    fi
 }
 
 # Does the extension command render in the app at $1?
@@ -522,7 +458,7 @@ Your job: leave this checkout's current branch ($head) as $upstream_tag plus the
    is for: add the patch to upstream's new code, do not put upstream's old code back.
 3. Before the first build run ./scripts/build-rust.sh. Leave runtime/ and its packages alone: the update job
    installs them itself, with the Bun this release pins.
-4. Make swift build and swift test pass. The fork's own tests (LauncherScale*, RowIconSize*, GridImageFrame*, UpdateNotice*) say what the patch must
+4. Make swift build and swift test pass. The fork's own tests (RowIconSize*, GridImageFrame*, UpdateNotice*) say what the patch must
    keep doing: fix the code so they pass. Change one of them only where upstream renamed or moved what it reads.
    Do not disable, delete or weaken a test, upstream's or the fork's.
 5. Commit each fix with git commit -s, as its own commit after the patch's commits or folded into the commit it
@@ -567,7 +503,7 @@ EOF
         git worktree remove --force "$tree" >/dev/null 2>&1
         return 0
     fi
-    if (cd "$tree" && swift test --filter "LauncherScale|RowIconSize|GridImageFrame|UpdateNotice" >>"$LOG" 2>&1); then
+    if (cd "$tree" && swift test --filter "RowIconSize|GridImageFrame|UpdateNotice" >>"$LOG" 2>&1); then
         guards="pass"
     else
         guards="FAIL"
@@ -588,7 +524,7 @@ builds, runs every check, and publishes only if they all pass. **To reject, clos
 The base branch only exists to show this diff: it is upstream $upstream_tag, and the diff is the whole patch on it.
 
 **Checked by the job, not by Claude:** the branch is $upstream_tag plus commits, nothing is left uncommitted, and the
-fork's own tests (LauncherScale, RowIconSize, GridImageFrame, UpdateNotice) **$guards**. The full test suite and the app checks run after you merge.
+fork's own tests (RowIconSize, GridImageFrame, UpdateNotice) **$guards**. The full test suite and the app checks run after you merge.
 
 ## Claude's report
 

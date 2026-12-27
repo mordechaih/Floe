@@ -86,7 +86,7 @@ final class LauncherWindow: NSObject, NSWindowDelegate {
         // A shell suggestion's snapshot arrived: rows read again, so they are there without another key.
         ShellSnapshots.shared.whenChanged { [weak self] in self?.model.refresh() }
         model.panelWindowSizes(settings: settings)
-            .sink { [weak self] size in self?.panel?.resizeKeepingTop(to: LauncherScale.onScreen(size)) }
+            .sink { [weak self] size in self?.panel?.resizeKeepingTop(to: size) }
             .store(in: &cancellables)
         followSearchSettings()
         model.features.paths.environment = .live(
@@ -188,15 +188,15 @@ final class LauncherWindow: NSObject, NSWindowDelegate {
         idleTrim?.cancel()
         idleTrim = nil
         if panel == nil {
-            let created = LauncherPanel(size: LauncherScale.onScreen(model.panelState.windowSize(in: settings.launcherLayout)))
+            let created = LauncherPanel(size: model.panelState.windowSize(in: settings.launcherLayout))
             created.delegate = self
-            created.contentView = LauncherScale.host(LauncherView(model: model).openingLinksInTheChosenBrowser())
+            created.contentView = NSHostingView(rootView: LauncherView(model: model).openingLinksInTheChosenBrowser().heldToTextSize().thawTheme(.floe))
             panel = created
         }
         guard let panel, !panel.isVisible || !panel.isKeyWindow else { return }
         let screen = LauncherScreen.screen(chosen: settings.launcherScreen)
         if let frame = screen?.visibleFrame {
-            panel.setFrameOrigin(LauncherScale.origin(in: frame, panelSize: panel.frame.size, fullWindow: model.panelState.windowSize(in: .extended)))
+            panel.setFrameOrigin(model.panelState.origin(in: frame, panelSize: panel.frame.size))
         }
         model.panelWillShow(held: NSEvent.modifierFlags)
         if ProcessInfo.processInfo.environment["FLOE_RESIDENT_BENCH"] != nil {
