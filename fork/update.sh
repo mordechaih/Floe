@@ -101,7 +101,9 @@ main() {
 
     STAGE="looking for a release"
     upstream_tag=${FORK_UPDATE_TEST_TAG:-$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)}
-    git fetch -q upstream --tags
+    # Forced: upstream may move a tag before it publishes the release (0.8.0 was), and a tag fetched before the
+    # move would otherwise be refused on every run, with nothing printed under -q.
+    git fetch -q --force upstream --tags
     git fetch -q origin
     if [[ "$follow" -eq 1 ]]; then
         local before
