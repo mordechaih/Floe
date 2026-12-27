@@ -32,7 +32,9 @@ enum LauncherScale {
     /// `LauncherPanelState.origin` for the enlarged window: the same spot on screen for the panel's middle,
     /// measured with the full-height window as it is on screen.
     static func origin(in visibleFrame: NSRect, panelSize: NSSize, fullWindow: NSSize, factor: CGFloat = factor) -> NSPoint {
-        let top = visibleFrame.minY + visibleFrame.height * 0.62 + onScreen(fullWindow, factor: factor).height / 2
+        let middle = visibleFrame.minY + visibleFrame.height * 0.62 + onScreen(fullWindow, factor: factor).height / 2
+        // As upstream: a panel grown for larger text stops at the top of a small screen. The margin is enlarged too.
+        let top = min(middle, visibleFrame.maxY + LauncherView.margin * factor)
         return NSPoint(x: visibleFrame.midX - panelSize.width / 2, y: top - panelSize.height)
     }
 
