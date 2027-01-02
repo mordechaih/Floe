@@ -108,7 +108,8 @@ struct ListRow: View, Equatable {
     var hasIconColumn = true
     /// The quick-pick keys that run the row, when they are shown.
     var hint: KeyCombination?
-    @ThawScaledMetric private var iconBox = ListStyle.iconBox
+    // Fork patch: the room a row without an icon keeps is the root list's box, as the icon's is.
+    @ThawScaledMetric private var iconBox = PanelRow.iconBox
 
     static func == (lhs: ListRow, rhs: ListRow) -> Bool {
         lhs.node.revision == rhs.node.revision && lhs.selected == rhs.selected && lhs.compact == rhs.compact && lhs.assetsPath == rhs.assetsPath
@@ -119,10 +120,25 @@ struct ListRow: View, Equatable {
         node.props["icon"] ?? node.props["content"]
     }
 
+    /// Fork patch: whether the icon is a picture (an avatar, a file's icon, a stack of faces) and not a glyph. A picture
+    /// is drawn without the tile a symbol sits on, which shows through wherever the picture is clear. A tinted image
+    /// is drawn in one color as a symbol is, so it keeps the tile.
+    nonisolated static func isPicture(_ icon: Any?) -> Bool {
+        if let dict = icon as? [String: Any] {
+            if dict["tintColor"] != nil { return false }
+            if dict["fileIcon"] is String { return true }
+            return isPicture(dict["source"] ?? dict["value"] ?? dict["light"] ?? dict["dark"])
+        }
+        // Two characters or fewer is an emoji or a letter, which the icon draws as text.
+        guard let string = icon as? String else { return false }
+        return !string.hasPrefix("icon:") && string.count > 2
+    }
+
     var body: some View {
         HStack(spacing: ThawSpacing.row) {
             if let icon = Self.icon(of: node) {
-                ListRowIcon(source: .icon(icon, assetsPath: assetsPath))
+                // Fork patch: the root list's size, where upstream draws 16 pt in a sidebar row's box.
+                IconView(value: icon, assetsPath: assetsPath, size: PanelRow.iconBox, isFramed: !Self.isPicture(icon))
             } else if hasIconColumn {
                 Color.clear.frame(width: iconBox, height: iconBox)
             }

@@ -52,6 +52,8 @@ struct IconView: View {
     var isFramed = true
     /// A symbol is decoration beside a row's title. Where it is all a tile shows, VoiceOver reads it.
     var isRead = false
+    /// In a Grid tile, the box the image is drawn in. Nil anywhere else, where an icon fills its squircle.
+    var tile: GridImageFrame?
     @Environment(\.thawTextSize) private var textSize
 
     private var side: CGFloat {
@@ -134,7 +136,10 @@ struct IconView: View {
         let isCircle = Self.attribute("mask", in: value) as? String == "circle"
         // Every icon sits in the same glass squircle, Raycast-style: bare
         // symbols next to squircled asset icons read as two different things.
-        let squircle = self.squircle(isCircle)
+        // A Grid tile's image takes the tile's box and its corners instead. A circle stays a circle there too.
+        let tile = isCircle ? nil : tile
+        let squircle = tile.map { RoundedRectangle(cornerRadius: $0.cornerRadius, style: .continuous) } ?? self.squircle(isCircle)
+        let scaling: ContentMode = tile?.fills == false ? .fit : .fill
         return Group {
             switch resolve(value) {
             case let .symbol(name):
@@ -148,18 +153,18 @@ struct IconView: View {
                     if let tint {
                         image.resizable().scaledToFit().foregroundStyle(tint)
                     } else {
-                        image.resizable().scaledToFill()
+                        image.resizable().aspectRatio(contentMode: scaling)
                     }
                 }
             case let .remote(url):
-                IconThumbnailView(source: .remote(url: url), size: side, waitsForImage: waitsForImage) { $0.resizable().scaledToFill() }
+                IconThumbnailView(source: .remote(url: url), size: side, waitsForImage: waitsForImage) { $0.resizable().aspectRatio(contentMode: scaling) }
             case let .text(text):
                 Text(text).font(.system(size: side * 0.55))
             case .none:
                 Color.clear
             }
         }
-        .frame(width: side, height: side)
+        .frame(width: tile?.size.width ?? side, height: tile?.size.height ?? side)
         .background(isFramed ? AnyShapeStyle(.quinary) : AnyShapeStyle(.clear), in: squircle)
         .clipShape(squircle)
     }
